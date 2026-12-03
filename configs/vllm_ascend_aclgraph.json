@@ -1,0 +1,20 @@
+{
+  "target": "vllm_ascend_aclgraph_hotswap",
+  "output_dir": "outputs/vllm_ascend_aclgraph_run",
+  "generations": 4,
+  "children_per_gen": 3,
+  "num_islands": 2,
+  "migration_interval": 2,
+  "grid_bins": [6, 6],
+  "cmp_weight": 0.35,
+  "novelty_floor": 0.75,
+  "novelty_quantile": 0.75,
+  "guard_profile": "vllm_ascend",
+  "enforce_mutation_gate": true,
+  "seed": 42,
+  "llm_base_url": "",
+  "llm_model": "",
+  "sandbox_mode": "subprocess",
+  "sandbox_timeout_s": 30.0,
+  "export_rlvr": true
+}

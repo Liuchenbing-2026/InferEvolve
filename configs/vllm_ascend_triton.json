@@ -1,0 +1,22 @@
+{
+  "target": "vllm_ascend_triton",
+  "output_dir": "outputs/vllm_ascend_triton_run",
+  "generations": 10,
+  "children_per_gen": 4,
+  "num_islands": 2,
+  "migration_interval": 3,
+  "grid_bins": [6, 6],
+  "cmp_weight": 0.35,
+  "novelty_floor": 0.75,
+  "novelty_quantile": 0.75,
+  "guard_profile": "vllm_ascend",
+  "enforce_mutation_gate": true,
+  "seed": 42,
+  "llm_base_url": "http://<VLLM_ASCEND_HOST>:8000/v1",
+  "llm_model": "<MODEL_NAME>",
+  "llm_api_key_env": "INFER_EVOLVE_API_KEY",
+  "sandbox_mode": "remote_http",
+  "sandbox_url": "http://<NPU_SANDBOX_HOST>:9100",
+  "sandbox_timeout_s": 60.0,
+  "export_rlvr": true
+}
