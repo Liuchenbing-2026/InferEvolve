@@ -15,6 +15,15 @@ from infer_evolve import __version__
 from infer_evolve.core.engine import RSIEngine
 from infer_evolve.core.types import RunConfig
 from infer_evolve.guards.ast_guard import InferenceASTGuard
+from infer_evolve.rsi import (
+    CommandTrainerHook,
+    LoRAReloadHook,
+    MetaRSIEvolver,
+    SelfPlayCoevolver,
+    SelfPlayConfig,
+    WeightClosedLoopConfig,
+    WeightClosedLoopCoordinator,
+)
 from infer_evolve.sandbox.worker_server import serve_forever
 from infer_evolve.serving.live_probe import LiveServingProbe
 from infer_evolve.targets import GitRepoEvolutionTarget, list_targets
@@ -163,6 +172,53 @@ def _cmd_hardware_check(args: argparse.Namespace) -> int:
     return 0 if result.ready else 1
 
 
+def _cmd_self_play(args: argparse.Namespace) -> int:
+    cfg = SelfPlayConfig(
+        output_dir=args.output_dir,
+        rounds=args.rounds,
+        tasks_per_round=args.tasks_per_round,
+        solver_children_per_round=args.children,
+        llm_base_url=args.base_url,
+        llm_model=args.model,
+    )
+    summary = SelfPlayCoevolver(cfg).run(verbose=True)
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_self_improve(args: argparse.Namespace) -> int:
+    evolver = MetaRSIEvolver(
+        output_dir=args.output_dir,
+        meta_generations=args.meta_generations,
+        candidates_per_meta_gen=args.candidates,
+        train_targets=args.train_target or ["vllm_scheduler"],
+        heldout_targets=args.heldout_target or ["vllm_ascend_aclgraph_hotswap"],
+        inner_generations=args.inner_generations,
+        inner_children=args.inner_children,
+        llm_base_url=args.base_url,
+        llm_model=args.model,
+    )
+    summary = evolver.run(verbose=True)
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_rsi_loop(args: argparse.Namespace) -> int:
+    cfg = WeightClosedLoopConfig(
+        target=args.target,
+        output_dir=args.output_dir,
+        initial_checkpoint=args.initial_checkpoint,
+        rounds=args.rounds,
+        rollout_generations=args.generations,
+        rollout_children=args.children,
+    )
+    trainer = CommandTrainerHook(args.train_cmd) if args.train_cmd else None
+    reloader = LoRAReloadHook(args.reload_base_url) if args.reload_base_url else None
+    summary = WeightClosedLoopCoordinator(cfg, trainer=trainer, reloader=reloader).run(verbose=True)
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="infer-evolve",
@@ -251,6 +307,38 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_hw.add_argument("--max-temp", type=float, default=82.0, help="Max safe temperature in Celsius")
     p_hw.add_argument("--max-busy-mb", type=int, default=2048, help="Max foreign process memory in MB")
     p_hw.set_defaults(func=_cmd_hardware_check)
+
+    p_sp = sub.add_parser("self-play", help="Run Challenger <-> Solver self-play co-evolution with Oracle & frozen anchors")
+    p_sp.add_argument("--rounds", type=int, default=3)
+    p_sp.add_argument("--tasks-per-round", type=int, default=4)
+    p_sp.add_argument("--children", type=int, default=3)
+    p_sp.add_argument("--base-url", default="")
+    p_sp.add_argument("--model", default="")
+    p_sp.add_argument("--output-dir", default="outputs/infer_evolve_self_play")
+    p_sp.set_defaults(func=_cmd_self_play)
+
+    p_meta = sub.add_parser("self-improve", help="Run Darwin/HGM recursive meta-self-improvement on InferEvolve's own policy")
+    p_meta.add_argument("--meta-generations", type=int, default=2)
+    p_meta.add_argument("--candidates", type=int, default=2)
+    p_meta.add_argument("--train-target", action="append", default=[])
+    p_meta.add_argument("--heldout-target", action="append", default=[])
+    p_meta.add_argument("--inner-generations", type=int, default=2)
+    p_meta.add_argument("--inner-children", type=int, default=2)
+    p_meta.add_argument("--base-url", default="")
+    p_meta.add_argument("--model", default="")
+    p_meta.add_argument("--output-dir", default="outputs/infer_evolve_meta_rsi")
+    p_meta.set_defaults(func=_cmd_self_improve)
+
+    p_wl = sub.add_parser("rsi-loop", help="Run weight-closed-loop RSI: rollout -> RLVR -> train -> reload -> AB/BA gate")
+    p_wl.add_argument("--target", default="vllm_scheduler", choices=[t["name"] for t in list_targets()])
+    p_wl.add_argument("--initial-checkpoint", default="ckpt_theta_0")
+    p_wl.add_argument("--rounds", type=int, default=2)
+    p_wl.add_argument("--generations", type=int, default=2)
+    p_wl.add_argument("--children", type=int, default=3)
+    p_wl.add_argument("--train-cmd", default="", help="Optional trainer command template using {dataset} {base} {output} {round}")
+    p_wl.add_argument("--reload-base-url", default="", help="Optional vLLM/vLLM-Ascend URL for /v1/load_lora_adapter hot-reload")
+    p_wl.add_argument("--output-dir", default="outputs/infer_evolve_weight_rsi")
+    p_wl.set_defaults(func=_cmd_rsi_loop)
 
     args = parser.parse_args(argv)
     return int(args.func(args))

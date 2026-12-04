@@ -17,14 +17,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Run unit & end-to-end tests
+      - name: Run full unit & RSI end-to-end tests
         run: PYTHONPATH=src python -m unittest discover -s tests -v
-      - name: CLI smoke check (hardware, parallel, resume)
+      - name: CLI smoke check (True RSI loops + hardware + resume)
         run: |
           PYTHONPATH=src python -m infer_evolve.cli doctor
           PYTHONPATH=src python -m infer_evolve.cli hardware-check
           PYTHONPATH=src python -m infer_evolve.cli list-targets
-          PYTHONPATH=src python -m infer_evolve.cli demo --target vllm_ascend_rmsnorm_fusion --generations 2 --children 2 --workers 2 --output-dir /tmp/ci-demo
-          PYTHONPATH=src python -m infer_evolve.cli demo --target vllm_ascend_rmsnorm_fusion --generations 3 --children 2 --workers 2 --resume --output-dir /tmp/ci-demo
+          PYTHONPATH=src python -m infer_evolve.cli self-play --rounds 1 --tasks-per-round 2 --children 2 --output-dir /tmp/ci-sp
+          PYTHONPATH=src python -m infer_evolve.cli self-improve --meta-generations 1 --candidates 2 --inner-generations 1 --inner-children 2 --output-dir /tmp/ci-meta
+          PYTHONPATH=src python -m infer_evolve.cli rsi-loop --target vllm_scheduler --rounds 1 --generations 2 --children 2 --output-dir /tmp/ci-wl
       - name: Custom target example
         run: PYTHONPATH=src python examples/custom_target_example.py

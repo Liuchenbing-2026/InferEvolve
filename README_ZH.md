@@ -1,94 +1,83 @@
 # InferEvolve
 
-**面向大模型推理框架（`vLLM-Ascend` / `vLLM` / `SGLang`）的「多文件 Git Worktree 演化 + 免重启热替换 + 混合多模型路由 + NPU/GPU 温控安全门禁 + AB/BA 统计裁决 + 权重级 RLVR」递归自进化引擎**
+**面向大模型推理框架（`vLLM-Ascend` / `vLLM` / `SGLang`）的真递归自进化（RSI）开源引擎**
 
 [English](README.md) | [中文](README_ZH.md)
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-%3E%3D3.9-green.svg)](pyproject.toml)
-[![Version](https://img.shields.io/badge/Version-0.3.0-blue.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/Version-0.4.0-blue.svg)](pyproject.toml)
 [![Zero Core Deps](https://img.shields.io/badge/Core%20Dependencies-stdlib%20only-brightgreen.svg)](pyproject.toml)
 
-**InferEvolve** 基于纯 Python >= 3.9 标准库打通 LLM 推理框架完整双向递归自进化（RSI）闭环：
+**InferEvolve** 基于纯 Python >= 3.9 标准库，将**三大真正意义上的递归自进化（RSI）闭环**与推理框架工程基建融为一体：
 
-1. **多文件原子 Git Worktree 演化（`evolve-repo`）**：支持单次演化同时修改多个关联源码文件（`--file a.py --file b.py`），每次候选都在独立 detached `git worktree` 中隔离评测（主工作区 0 污染），逐文件执行 `InferenceASTGuard` 红线检查，并导出可直接 `git apply` 的合并 `best_patch.diff`。
-2. **并行质量-多样性演化 + 混合多模型路由（`HybridModelRouter`）**：多岛 **2D MAP-Elites** + **HGM CMP** + 并行虚拟损失 **UCB1** + 纯 Python **TF-IDF / Union-Find 新颖性** + **SIM 账本**，配合多模型路由器（将微创 Diff 与深度重构分别路由到小代码模型与前沿推理模型并支持故障自动降级）、`ThreadPoolExecutor` 并发（`--workers`）与每代 `fsync` 原子断点续跑（`--resume`）。
-3. **免重启原子热替换（`LiveHotSwapRuntime`）**：事务式代码替换、失败秒级回滚，以及单调递增的 **`GraphEpochGuard`** 严防热更新后静默回放陈旧 ACLGraph / CUDA Graph（抛出 `StaleGraphError`）。
-4. **NPU/GPU 硬件遥测门禁 + AB/BA 抗漂移裁决 + 在线 SSE 探针**：`infer-evolve hardware-check` 完整解析昇腾 `npu-smi info`（兼容 A3 `910_9391` 双 Die、`910B*`、`910 ProB`、Atlas 300I DUO 与进程表）与 `nvidia-smi`，自动拦截 `Alarm`、过温降频与外源进程抢占；`ABBAInterleavedAdjudicator` 输出带 Bootstrap 95% CI、精确置换 p-value 与有损质量容差的 `PASS / FAIL / INCONCLUSIVE` 三态裁决；`probe-server` 实测流式 TTFT / TPOT / P95 / tok/s 并用 SHA-256 锁定冻结基线输出。
-5. **解耦远端 HTTP 沙箱 + 离线双语仪表盘 + 权重级 RLVR 闭环**：内置 `infer-evolve sandbox-server`、自动生成含进化曲线 / 2D MAP-Elites 热力图 / 最优 Diff 的离线中英双语 `evolution_report.html`，并导出带特权 `teacher_prompt` 的 `rlvr_trajectories.jsonl` 与 `recipes/verl_grpo.sh` / `recipes/ms_swift_opsd.sh`。
+1. **Darwin / HGM 真递归元自改进（`infer-evolve self-improve`）**：`MetaRSIEvolver` 对 **InferEvolve 自身的搜索与选择元策略代码**实施演化、AST 红线审计与多靶场实测（含独立留出靶场），严格执行单调晋级（`meta_g00 -> meta_g01 -> meta_g02`）并持久化完整谱系账本（`meta_lineage.jsonl`）。
+2. **Challenger ⇄ Solver 自博弈协同进化（`infer-evolve self-play`）**：`SelfPlayCoevolver`（AZR / R-Zero / Twinkle 范式）让对抗式 **Challenger**（带 Oracle 可解性验证、可学区奖励 × TF-IDF 新颖性）与受**冻结留出锚点**保护的 **Solver** 持续对抗升级，并双路导出 `challenger_rlvr.jsonl` 与 `solver_rlvr.jsonl`。
+3. **权重级闭环自进化编排器（`infer-evolve rsi-loop`）**：打通 `Rollout -> 去死组 RLVR 过滤 -> TrainerHook (ms-swift OPSD / verl GRPO / twinkle) -> Live LoRA 热加载 (/v1/load_lora_adapter) -> 冻结锚点 AB/BA 统计裁决`，质量或性能不达标时自动将线上推理权重**热回滚**到上一安全版本。
+4. **全套推理框架生产基建**：多文件原子 `git worktree` 仓库演化（`evolve-repo`，产出可直接 `git apply` 的合并 `best_patch.diff`）、免重启 `LiveHotSwapRuntime` + `GraphEpochGuard`（`StaleGraphError`）、故障降级 `HybridModelRouter`、昇腾 `npu-smi`（A3 `910_9391` / 910B / 910 ProB）与 `nvidia-smi` 温控防抢占门禁（`hardware-check`）、流式 SSE 探针（`probe-server`）、解耦 HTTP 沙箱节点（`sandbox-server`）及离线中英双语 HTML 报告。
 
 ---
 
-## 核心架构
+## 整体架构
 
 ```mermaid
 flowchart LR
-    A["IslandArchive\n多岛 MAP-Elites + HGM CMP"] --> B["UCB1MutatorBandit\n并行虚拟损失臂路由"]
-    M["SIMLedger + Checkpoint\n原子断点续跑"] --> B
-    B --> C["HybridModelRouter\n快代码模型 + 强推理模型\n故障自动降级"]
-    C --> D["多文件原子 Patcher\n+ 合并 best_patch.diff"]
-    D --> E["门禁 1: InferenceASTGuard\n逐文件 vLLM-Ascend 红线 +\n防脆弱 Verifier AST"]
-    E --> F["门禁 2 & 3: HardwareSafetyGate +\nGit Worktree / LiveHotSwap / HTTP 沙箱\n+ AB/BA 裁决 + SSE 探针"]
-    F --> G["NoveltyScorer\nTF-IDF + Union-Find 分量散布"]
-    G --> A
-    G --> M
-    A --> H["RLVRDatasetExporter\nverl GRPO / ms-swift OPSD\n+ 离线双语 HTML 仪表盘"]
+    META["闭环 1: MetaRSIEvolver\nDarwin / HGM 元策略递归自改进\n(meta_g00 -> meta_g01 -> meta_g02)"] --> CORE
+    SP["闭环 2: SelfPlayCoevolver\nChallenger <-> Solver 自博弈\nOracle 可解性 + 冻结锚点"] --> CORE
+    CORE["InferEvolve 核心演化器\nMAP-Elites + CMP + 虚拟损失 UCB1\n+ HybridModelRouter + 多文件补丁"] --> GATES["三道验证门禁\n逐文件 AST 红线 +\nHardwareSafetyGate +\nGit Worktree / LiveHotSwap / HTTP 沙箱"]
+    GATES --> ADJ["AB/BA 统计裁决器\nBootstrap 95% CI + QualityGate\nPASS / FAIL / INCONCLUSIVE"]
+    ADJ --> WLOOP["闭环 3: WeightClosedLoopCoordinator\nRLVR 过滤 -> ms-swift/verl 训练\n-> LoRA 热加载 + 失败自动回滚"]
+    WLOOP --> CORE
 ```
 
 ---
 
-## 5 秒快速上手（零额外依赖）
+## 5 秒快速体验三大 RSI 闭环（零额外依赖）
 
 ```bash
 git clone <YOUR_REPO_URL> infer-evolve
 cd infer-evolve
 
-# 环境、硬件健康与内置靶场检查
-PYTHONPATH=src python3 -m infer_evolve.cli doctor
-PYTHONPATH=src python3 -m infer_evolve.cli hardware-check
-PYTHONPATH=src python3 -m infer_evolve.cli list-targets
+# 1) Darwin/HGM 真递归元自改进（优化框架自身策略）
+PYTHONPATH=src python3 -m infer_evolve.cli self-improve \
+  --meta-generations 2 --candidates 2 --output-dir outputs/meta_rsi
 
-# 3 并发离线演化演示（自动生成 best_patch.diff、checkpoint.json 与双语 evolution_report.html）
-PYTHONPATH=src python3 -m infer_evolve.cli demo \
-  --target vllm_ascend_rmsnorm_fusion \
-  --generations 3 \
-  --children 3 \
-  --workers 3 \
-  --output-dir outputs/demo_rmsnorm
-```
+# 2) Challenger <-> Solver 自博弈协同进化（导出双路 RLVR + rsi_report.html）
+PYTHONPATH=src python3 -m infer_evolve.cli self-play \
+  --rounds 2 --tasks-per-round 3 --children 3 --output-dir outputs/self_play
 
----
+# 3) 权重级闭环自进化（Rollout -> RLVR -> 训练钩子 -> LoRA 热重载 -> AB/BA 门禁）
+PYTHONPATH=src python3 -m infer_evolve.cli rsi-loop \
+  --target vllm_scheduler --rounds 2 --output-dir outputs/weight_rsi
 
-## 多文件真实 Git 仓库联合演化（`vLLM-Ascend` / `vLLM` / `SGLang`）
-
-```bash
+# 4) 多文件直接演化真实 vLLM-Ascend / vLLM / SGLang 仓库
 PYTHONPATH=src python3 -m infer_evolve.cli evolve-repo \
   --repo /path/to/vllm-ascend \
   --file vllm_ascend/ops/triton/activation/swiglu_quant.py \
   --file vllm_ascend/worker/model_runner_v1.py \
   --eval-cmd "python3 bench_train.py" \
   --heldout-cmd "python3 bench_heldout.py" \
-  --base-url http://<VLLM_ASCEND_HOST>:8000/v1 \
-  --model <MODEL_NAME> \
-  --workers 2 \
-  --output-dir outputs/vllm_ascend_multifile
+  --base-url http://<VLLM_ASCEND_HOST>:8000/v1 --model <MODEL_NAME>
 ```
 
 ---
 
-## 内置靶场实测基线（CPU 离线验证，v0.3.0）
+## v0.4.0 实跑验证总表（本机 Python 3.9.6，`34 / 34` 测试全绿）
 
-以下数据在 Python 3.9.6 离线确定性变异器下实跑测得（`3 代 x 3 子代`）。真机算子靶场在昇腾 NPU 宿主机自动探测 `torch_npu` 切至 `npu_live`，在无卡主机诚实标注为 `cpu_roofline_dryrun` / `cpu_functional_verify`。
+真机算子靶场在昇腾宿主机自动检测 `torch_npu` 切 `npu_live`，无卡主机诚实标注 `cpu_roofline_dryrun` / `cpu_functional_verify`。
 
-| 内置靶场 | 运行模式 | 初始种子分 | 演化最高分 | 核心验证信号 |
-| --- | --- | ---: | ---: | --- |
-| `vllm_ascend_aclgraph_hotswap` | ACLGraph 选择性桶重捕热更新 | `0.1732` | `0.7127`（`+311.6%`） | 留出集 `0.7041`；严格守住重捕停顿预算与超预算变异门禁 |
-| `vllm_ascend_kv_tiering` | HBM / Host DRAM / Evict 前缀 KV 分级 | `0.2998` | `0.9281`（`+209.6%`） | 留出集 `0.9166`；守住 pinned 块与 HBM 溢出反证门禁 |
-| `vllm_ascend_triton` | `cpu_roofline_dryrun`（已预留 `npu_live` 钩子） | `0.5545` | `0.9090`（`+63.9%`） | 严格遵守昇腾 192 KB UB 容量约束与溢出反证门禁 |
-| `vllm_ascend_rmsnorm_fusion` | `cpu_functional_verify`（支持 `npu_live`/`cuda_live`） | `0.4988` | `0.7105`（`+42.4%`） | 留出集 `0.7209`（约 2.58x 实测加速）；FP32 `atol <= 1e-5` 与 `cos >= 0.9999` 精度锁 |
-| `vllm_scheduler` | 确定性 Chunked-Prefill KV 仿真 | `0.5349` | `0.6040`（`+12.9%`） | 留出集 `0.4589 -> 0.5449`；Decode 阻塞 `8.9% -> 0.0%`；AST 拦截全局缓存 |
-| `self_play_swe` | 隔离 SWE 验证器 | `0.0000` | `1.0000`（PASS） | 自动修复 KV 块分配 off-by-one 与 OOM 原地修改，通过防脆弱 AST 门禁 |
-| `git_repo`（`evolve-repo`） | 单/多文件 `git worktree` 隔离 | 仓库自定义 | 仓库自定义 | 自动产出通过 `git apply --check` 的合并 `best_patch.diff`，主工作区 0 污染 |
+| RSI 闭环 / 内置靶场 | 初始基线 | 演化后结果 | 实测验证信号 |
+| --- | ---: | ---: | --- |
+| `self-improve`（`MetaRSIEvolver`） | `0.4380` | `0.4980`（2 次递归晋级） | `meta_g00 -> meta_g01 -> meta_g02` 谱系晋级；元 AST 拦截全局缓存违规 |
+| `self-play`（`SelfPlayCoevolver`） | `0.6558` | `0.6907`（冻结锚点分） | 采纳 `5/6` Oracle 可解对抗负载；双路导出 `challenger_rlvr` + `solver_rlvr` |
+| `rsi-loop`（`WeightClosedLoop`） | `ckpt_theta_0` | `ckpt_theta_1` | 实测 `/v1/load_lora_adapter` 晋级（`+12.9%`, `p=0.0156`）及质量跌落自动热回滚 |
+| `vllm_ascend_aclgraph_hotswap` | `0.1732` | `0.7127`（`+311.6%`） | 留出集 `0.7041`；严格守住重捕停顿预算与变异门禁 |
+| `vllm_ascend_kv_tiering` | `0.2998` | `0.9281`（`+209.6%`） | 留出集 `0.9166`；pinned 块保护与 HBM 溢出反证门禁 |
+| `vllm_ascend_triton` | `0.5545` | `0.9090`（`+63.9%`） | 192 KB UB 容量约束（`cpu_roofline_dryrun`；预留 `npu_live` 钩子） |
+| `vllm_ascend_rmsnorm_fusion` | `0.4988` | `0.7105`（`+42.4%`） | 留出集 `0.7209`（约 2.58x 实测加速）；FP32 `atol <= 1e-5` & `cos >= 0.9999` |
+| `vllm_scheduler` | `0.5349` | `0.6040`（`+12.9%`） | 留出集 `0.4589 -> 0.5449`；Decode 阻塞率 `8.9% -> 0.0%` |
+| `self_play_swe` | `0.0000` | `1.0000`（PASS） | 修复 KV 块分配 off-by-one 与 OOM 原地修改缺陷 |
+| `evolve-repo`（`git_repo`） | 仓内自定 | 仓内自定 | 多文件独立 `git worktree` 评测 + 通过 `git apply --check` 的合并 `best_patch.diff` |
 
 ---
 
