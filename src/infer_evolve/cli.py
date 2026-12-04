@@ -16,7 +16,8 @@ from infer_evolve.core.engine import RSIEngine
 from infer_evolve.core.types import RunConfig
 from infer_evolve.guards.ast_guard import InferenceASTGuard
 from infer_evolve.sandbox.worker_server import serve_forever
-from infer_evolve.targets import list_targets
+from infer_evolve.serving.live_probe import LiveServingProbe
+from infer_evolve.targets import GitRepoEvolutionTarget, list_targets
 
 
 def _load_config(path: str) -> RunConfig:
@@ -33,6 +34,8 @@ def _cmd_demo(args: argparse.Namespace) -> int:
         generations=args.generations,
         children_per_gen=args.children,
         num_islands=2,
+        max_workers=args.workers,
+        resume=args.resume,
         guard_profile="vllm_ascend",
     )
     summary = RSIEngine(cfg).run(verbose=True)
@@ -49,9 +52,59 @@ def _cmd_run(args: argparse.Namespace) -> int:
         cfg.llm_base_url = args.base_url
     if args.model:
         cfg.llm_model = args.model
+    if args.workers:
+        cfg.max_workers = args.workers
+    if args.resume:
+        cfg.resume = True
     summary = RSIEngine(cfg).run(verbose=True)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0
+
+
+def _cmd_evolve_repo(args: argparse.Namespace) -> int:
+    target = GitRepoEvolutionTarget(
+        repo_path=args.repo,
+        target_relpath=args.file,
+        eval_cmd=args.eval_cmd,
+        heldout_cmd=args.heldout_cmd,
+        base_ref=args.base_ref,
+        metric_regex=args.metric_regex,
+        higher_is_better=not args.minimize,
+        timeout_s=args.timeout,
+        guard_profile=args.profile,
+    )
+    cfg = RunConfig(
+        target="git_repo",
+        output_dir=args.output_dir,
+        generations=args.generations,
+        children_per_gen=args.children,
+        max_workers=args.workers,
+        resume=args.resume,
+        guard_profile=args.profile,
+        llm_base_url=args.base_url,
+        llm_model=args.model,
+    )
+    summary = RSIEngine(cfg, target=target).run(verbose=True)
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_probe_server(args: argparse.Namespace) -> int:
+    prompts = args.prompt or [
+        "Explain KV cache paging in 2 sentences.",
+        "List 3 optimizations for chunked prefill.",
+    ]
+    probe = LiveServingProbe(base_url=args.base_url, model=args.model, timeout_s=args.timeout)
+    summary = probe.probe(
+        prompts,
+        max_tokens=args.max_tokens,
+        temperature=args.temperature,
+        concurrency=args.concurrency,
+        baseline_receipt_path=args.baseline_receipt or None,
+        save_receipt_path=args.save_receipt or None,
+    )
+    print(json.dumps(summary.to_dict(), ensure_ascii=False, indent=2))
+    return 0 if summary.failed == 0 else 1
 
 
 def _cmd_guard(args: argparse.Namespace) -> int:
@@ -79,6 +132,7 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
         "platform": platform.platform(),
         "npu_smi_detected": bool(shutil.which("npu-smi")),
         "nvidia_smi_detected": bool(shutil.which("nvidia-smi")),
+        "git_detected": bool(shutil.which("git")),
         "targets": [t["name"] for t in list_targets()],
     }
     print(json.dumps(info, ensure_ascii=False, indent=2))
@@ -108,6 +162,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_demo.add_argument("--target", default="vllm_scheduler", choices=[t["name"] for t in list_targets()])
     p_demo.add_argument("--generations", type=int, default=4)
     p_demo.add_argument("--children", type=int, default=3)
+    p_demo.add_argument("--workers", type=int, default=1, help="Parallel evaluation worker threads")
+    p_demo.add_argument("--resume", action="store_true", help="Resume from checkpoint.json in output-dir")
     p_demo.add_argument("--output-dir", default="outputs/infer_evolve_demo")
     p_demo.set_defaults(func=_cmd_demo)
 
@@ -116,7 +172,40 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_run.add_argument("--output-dir", default="", help="Optional output directory override")
     p_run.add_argument("--base-url", default="", help="Optional OpenAI-compatible server base URL")
     p_run.add_argument("--model", default="", help="Optional model name override")
+    p_run.add_argument("--workers", type=int, default=0, help="Optional parallel worker thread override")
+    p_run.add_argument("--resume", action="store_true", help="Resume from checkpoint.json")
     p_run.set_defaults(func=_cmd_run)
+
+    p_repo = sub.add_parser("evolve-repo", help="Evolve a real target file in any Git repository via git worktree")
+    p_repo.add_argument("--repo", required=True, help="Path to local Git repository checkout")
+    p_repo.add_argument("--file", required=True, help="Relative path to Python target file inside repo")
+    p_repo.add_argument("--eval-cmd", required=True, help="Benchmark/test command run inside isolated worktree")
+    p_repo.add_argument("--heldout-cmd", default="", help="Optional held-out verification command")
+    p_repo.add_argument("--base-ref", default="HEAD", help="Git ref for worktree checkout (default: HEAD)")
+    p_repo.add_argument("--metric-regex", default=r"SCORE\s*=\s*([0-9]+(?:\.[0-9]+)?)")
+    p_repo.add_argument("--minimize", action="store_true", help="Treat lower raw metric (e.g., latency_ms) as better")
+    p_repo.add_argument("--profile", default="vllm_ascend", choices=["vllm_ascend", "generic"])
+    p_repo.add_argument("--generations", type=int, default=4)
+    p_repo.add_argument("--children", type=int, default=3)
+    p_repo.add_argument("--workers", type=int, default=2)
+    p_repo.add_argument("--timeout", type=float, default=120.0)
+    p_repo.add_argument("--base-url", default="")
+    p_repo.add_argument("--model", default="")
+    p_repo.add_argument("--resume", action="store_true")
+    p_repo.add_argument("--output-dir", default="outputs/repo_evolve")
+    p_repo.set_defaults(func=_cmd_evolve_repo)
+
+    p_probe = sub.add_parser("probe-server", help="Stream SSE TTFT/TPOT/P95 & accuracy-lock probe against a live server")
+    p_probe.add_argument("--base-url", required=True, help="OpenAI-compatible server base URL")
+    p_probe.add_argument("--model", required=True, help="Served model name")
+    p_probe.add_argument("--prompt", action="append", default=[], help="Prompt to send (repeatable)")
+    p_probe.add_argument("--max-tokens", type=int, default=64)
+    p_probe.add_argument("--temperature", type=float, default=0.0)
+    p_probe.add_argument("--concurrency", type=int, default=2)
+    p_probe.add_argument("--timeout", type=float, default=60.0)
+    p_probe.add_argument("--baseline-receipt", default="", help="Frozen baseline JSON receipt for output locking")
+    p_probe.add_argument("--save-receipt", default="", help="Path to write JSON receipt")
+    p_probe.set_defaults(func=_cmd_probe_server)
 
     p_guard = sub.add_parser("guard", help="Run AST redline or anti-brittle verifier check on a Python file")
     p_guard.add_argument("file", help="Python file to audit")

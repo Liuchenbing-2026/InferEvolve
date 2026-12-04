@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "infer-evolve"
-version = "0.1.0"
-description = "Recursive Self-Improvement (RSI) framework for LLM inference engines (vLLM-Ascend, vLLM, SGLang)"
+version = "0.2.0"
+description = "Evolutionary Search + Zero-Restart Hot-Swap + Weight-Level RLVR Engine for LLM Inference Frameworks (vLLM-Ascend, vLLM, SGLang)"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.9"

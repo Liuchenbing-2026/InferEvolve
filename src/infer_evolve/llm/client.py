@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import urllib.error
 import urllib.request
 from abc import ABC, abstractmethod
@@ -103,6 +104,7 @@ class RuleBasedDemoClient(LLMClient):
 
     def __init__(self) -> None:
         self._step = 0
+        self._lock = threading.Lock()
 
     def complete(
         self,
@@ -113,16 +115,21 @@ class RuleBasedDemoClient(LLMClient):
         max_tokens: int = 2048,
         model: Optional[str] = None,
     ) -> str:
-        self._step += 1
+        with self._lock:
+            self._step += 1
+            step = self._step
         if "def schedule_step(" in user_prompt:
-            return self._mutate_scheduler(user_prompt)
+            return self._mutate_scheduler(user_prompt, step)
         if "def swiglu_quant_kernel_spec(" in user_prompt:
-            return self._mutate_triton_spec(user_prompt)
+            return self._mutate_triton_spec(user_prompt, step)
         if "def select_recapture_buckets(" in user_prompt:
-            return self._mutate_aclgraph_policy(user_prompt)
-        return self._mutate_swe_patch(user_prompt)
+            return self._mutate_aclgraph_policy(user_prompt, step)
+        if "def place_kv_blocks(" in user_prompt:
+            return self._mutate_kv_tiering(user_prompt, step)
+        return self._mutate_swe_patch(user_prompt, step)
 
-    def _mutate_scheduler(self, prompt: str) -> str:
+    def _mutate_scheduler(self, prompt: str, step: Optional[int] = None) -> str:
+        step_idx = self._step if step is None else step
         # Progressive real algorithmic improvements on the KV-cache chunked-prefill scheduler
         variants: List[str] = [
             (
@@ -243,13 +250,14 @@ class RuleBasedDemoClient(LLMClient):
                 "```\n"
             ),
         ]
-        return variants[(self._step - 1) % len(variants)]
+        return variants[(step_idx - 1) % len(variants)]
 
-    def _mutate_triton_spec(self, prompt: str) -> str:
+    def _mutate_triton_spec(self, prompt: str, step: Optional[int] = None) -> str:
+        step_idx = self._step if step is None else step
         # Tune block_m / block_n / ub_stages tiling for Ascend UB capacity
-        block_m = [64, 128, 32, 96][(self._step - 1) % 4]
-        block_n = [128, 256, 256, 128][(self._step - 1) % 4]
-        stages = [2, 3, 2, 3][(self._step - 1) % 4]
+        block_m = [64, 128, 32, 96][(step_idx - 1) % 4]
+        block_n = [128, 256, 256, 128][(step_idx - 1) % 4]
+        stages = [2, 3, 2, 3][(step_idx - 1) % 4]
         return (
             f"RATIONALE: Tune Ascend UB tile to BLOCK_M={block_m}, BLOCK_N={block_n}, NUM_STAGES={stages}.\n"
             "```python\n"
@@ -264,7 +272,8 @@ class RuleBasedDemoClient(LLMClient):
             "```\n"
         )
 
-    def _mutate_aclgraph_policy(self, prompt: str) -> str:
+    def _mutate_aclgraph_policy(self, prompt: str, step: Optional[int] = None) -> str:
+        step_idx = self._step if step is None else step
         variants: List[str] = [
             (
                 "RATIONALE: Greedily pick highest-traffic ACLGraph buckets until recapture_budget_ms is full.\n"
@@ -335,9 +344,72 @@ class RuleBasedDemoClient(LLMClient):
                 "```\n"
             ),
         ]
-        return variants[(self._step - 1) % len(variants)]
+        return variants[(step_idx - 1) % len(variants)]
 
-    def _mutate_swe_patch(self, prompt: str) -> str:
+    def _mutate_kv_tiering(self, prompt: str, step: Optional[int] = None) -> str:
+        step_idx = self._step if step is None else step
+        variants: List[str] = [
+            (
+                "RATIONALE: Rank non-pinned KV blocks by hit_count (LFU) to keep shared prefixes in HBM.\n"
+                "```python\n"
+                "def place_kv_blocks(blocks, hbm_cap_mb, dram_cap_mb, step):\n"
+                "    plan = {}\n"
+                "    used_hbm = 0\n"
+                "    used_dram = 0\n"
+                "    pinned = [b for b in blocks if b.get('pinned')]\n"
+                "    rest = sorted([b for b in blocks if not b.get('pinned')], key=lambda b: (-b['hit_count'], -b['last_hit_step']))\n"
+                "    for blk in pinned + rest:\n"
+                "        sz = blk['size_mb']\n"
+                "        if used_hbm + sz <= hbm_cap_mb:\n"
+                "            plan[blk['block_id']] = 'hbm'\n"
+                "            used_hbm += sz\n"
+                "        elif used_dram + sz <= dram_cap_mb:\n"
+                "            plan[blk['block_id']] = 'dram'\n"
+                "            used_dram += sz\n"
+                "        else:\n"
+                "            plan[blk['block_id']] = 'evict'\n"
+                "    return plan\n"
+                "```\n"
+            ),
+            (
+                "RATIONALE: Value-density LRFU (hit frequency * recency decay / size_mb + shallow-prefix boost).\n"
+                "```python\n"
+                "def place_kv_blocks(blocks, hbm_cap_mb, dram_cap_mb, step):\n"
+                "    plan = {}\n"
+                "    used_hbm = 0\n"
+                "    used_dram = 0\n"
+                "    def _density(b):\n"
+                "        age = max(1, step - b['last_hit_step'])\n"
+                "        recency = 1.0 / (1.0 + 0.08 * age)\n"
+                "        depth_bonus = 1.0 + 1.5 / (1.0 + b['prefix_depth'])\n"
+                "        return (b['hit_count'] * recency * depth_bonus) / max(64, b['size_mb'])\n"
+                "    pinned = [b for b in blocks if b.get('pinned')]\n"
+                "    rest = sorted([b for b in blocks if not b.get('pinned')], key=_density, reverse=True)\n"
+                "    for blk in pinned + rest:\n"
+                "        sz = blk['size_mb']\n"
+                "        if used_hbm + sz <= hbm_cap_mb:\n"
+                "            plan[blk['block_id']] = 'hbm'\n"
+                "            used_hbm += sz\n"
+                "        elif used_dram + sz <= dram_cap_mb:\n"
+                "            plan[blk['block_id']] = 'dram'\n"
+                "            used_dram += sz\n"
+                "        else:\n"
+                "            plan[blk['block_id']] = 'evict'\n"
+                "    return plan\n"
+                "```\n"
+            ),
+            (
+                "RATIONALE: Deliberate HBM overflow mutant to test capacity enforcement.\n"
+                "```python\n"
+                "def place_kv_blocks(blocks, hbm_cap_mb, dram_cap_mb, step):\n"
+                "    return {b['block_id']: 'hbm' for b in blocks}\n"
+                "```\n"
+            ),
+        ]
+        return variants[(step_idx - 1) % len(variants)]
+
+    def _mutate_swe_patch(self, prompt: str, step: Optional[int] = None) -> str:
+        step_idx = self._step if step is None else step
         # Progressive realistic SWE repair attempts: partial fix -> full atomic fix -> tuple-safe clean fix
         m = re.search(r"def\s+allocate_kv_blocks", prompt)
         if m:
@@ -385,5 +457,5 @@ class RuleBasedDemoClient(LLMClient):
                     "```\n"
                 ),
             ]
-            return variants[(self._step - 1) % len(variants)]
+            return variants[(step_idx - 1) % len(variants)]
         return "RATIONALE: No-op fallback.\n```python\npass\n```"

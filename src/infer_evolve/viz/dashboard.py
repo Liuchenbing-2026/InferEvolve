@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import html
 from pathlib import Path
-from typing import Any, Dict, List, Sequence
+from typing import Any, Dict, List, Sequence, Tuple
 
 from infer_evolve.core.types import Candidate, MemoryEntry
 
@@ -48,11 +48,58 @@ def _svg_line_chart(points: Sequence[Dict[str, float]]) -> str:
     )
 
 
+def _svg_map_elites_heatmap(candidates: Sequence[Candidate], grid_bins: Tuple[int, int] = (6, 6)) -> str:
+    gx, gy = max(2, int(grid_bins[0])), max(2, int(grid_bins[1]))
+    cells: Dict[Tuple[int, int], float] = {}
+    for c in candidates:
+        if c.eval_result and c.eval_result.passed:
+            b0, b1 = c.eval_result.behavior
+            ix = min(gx - 1, max(0, int(b0 * gx)))
+            iy = min(gy - 1, max(0, int(b1 * gy)))
+            cells[(ix, iy)] = max(cells.get((ix, iy), 0.0), float(c.eval_result.score))
+
+    cell_sz = 34
+    pad = 24
+    w = pad * 2 + gx * cell_sz
+    h = pad * 2 + gy * cell_sz
+    rects: List[str] = [f'<rect x="0" y="0" width="{w}" height="{h}" rx="10" fill="#0f172a"/>']
+    for ix in range(gx):
+        for iy in range(gy):
+            val = cells.get((ix, iy))
+            x = pad + ix * cell_sz
+            y = pad + (gy - 1 - iy) * cell_sz
+            if val is None:
+                fill = "#1e293b"
+                label = ""
+            else:
+                # Map [0..1] fitness to cyan-emerald gradient
+                t = min(1.0, max(0.0, val))
+                r = int(14 + (34 - 14) * t)
+                g = int(116 + (197 - 116) * t)
+                b = int(144 + (94 - 144) * t)
+                fill = f"rgb({r},{g},{b})"
+                label = f"{val:.2f}"
+            rects.append(
+                f'<rect x="{x + 2}" y="{y + 2}" width="{cell_sz - 4}" height="{cell_sz - 4}" '
+                f'rx="5" fill="{fill}" stroke="#334155"><title>Cell ({ix},{iy}): {label or "empty"}</title></rect>'
+            )
+            if label:
+                rects.append(
+                    f'<text x="{x + cell_sz / 2:.1f}" y="{y + cell_sz / 2 + 4:.1f}" '
+                    f'text-anchor="middle" fill="#020617" font-size="9" font-weight="700">{label}</text>'
+                )
+    rects.append(f'<text x="{w / 2:.1f}" y="{h - 6}" text-anchor="middle" fill="#94a3b8" font-size="10">Behavior Dim 0</text>')
+    return f'<svg viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-label="MAP-Elites Heatmap">{"".join(rects)}</svg>'
+
+
 def render_evolution_dashboard(
     summary: Dict[str, Any],
     candidates: Sequence[Candidate],
     memory_entries: Sequence[MemoryEntry],
     out_path: str,
+    *,
+    grid_bins: Tuple[int, int] = (6, 6),
+    best_diff: str = "",
 ) -> str:
     """Write a standalone EN/中文 HTML dashboard summarizing an InferEvolve run."""
     by_gen: Dict[int, List[Candidate]] = {}
@@ -93,7 +140,17 @@ def render_evolution_dashboard(
         for e in memory_entries[-12:]
     )
 
-    svg = _svg_line_chart(curve)
+    svg_curve = _svg_line_chart(curve)
+    svg_heatmap = _svg_map_elites_heatmap(candidates, grid_bins=grid_bins)
+    diff_panel = ""
+    if best_diff.strip():
+        diff_panel = (
+            '<div class="panel"><h2 style="margin-top:0;font-size:16px;">'
+            '<span class="en">Best Evolved Unified Diff (Seed -> Best)</span>'
+            '<span class="zh">最优演化补丁（Seed -> Best Unified Diff）</span></h2>'
+            f'<pre class="diff">{html.escape(best_diff[:4000])}</pre></div>'
+        )
+
     target = html.escape(str(summary.get("target", "unknown")))
     doc = f"""<!doctype html>
 <html lang="en">
@@ -103,7 +160,7 @@ def render_evolution_dashboard(
 <title>InferEvolve Report — {target}</title>
 <style>
   body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:#020617; color:#e2e8f0; margin:0; padding:24px; }}
-  .wrap {{ max-width:980px; margin:0 auto; }}
+  .wrap {{ max-width:1040px; margin:0 auto; }}
   header {{ display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:20px; }}
   h1 {{ margin:0; font-size:22px; }}
   button {{ background:#0ea5e9; color:#020617; border:none; border-radius:8px; padding:8px 14px; font-weight:600; cursor:pointer; }}
@@ -111,11 +168,14 @@ def render_evolution_dashboard(
   .card {{ background:#0f172a; border:1px solid #1e293b; border-radius:10px; padding:14px; }}
   .label {{ color:#94a3b8; font-size:12px; text-transform:uppercase; }}
   .val {{ font-size:24px; font-weight:700; margin-top:4px; color:#38bdf8; }}
+  .grid2 {{ display:grid; grid-template-columns: 2fr 1fr; gap:16px; margin-bottom:18px; }}
+  @media (max-width: 820px) {{ .grid2 {{ grid-template-columns: 1fr; }} }}
   .panel {{ background:#0f172a; border:1px solid #1e293b; border-radius:10px; padding:16px; margin-bottom:18px; }}
   table {{ width:100%; border-collapse:collapse; font-size:13px; }}
   th, td {{ text-align:left; padding:8px; border-bottom:1px solid #1e293b; }}
   th {{ color:#94a3b8; }}
   code {{ background:#1e293b; padding:2px 6px; border-radius:4px; color:#f8fafc; }}
+  pre.diff {{ background:#020617; border:1px solid #1e293b; border-radius:8px; padding:12px; overflow:auto; font-size:12px; line-height:1.45; color:#bae6fd; }}
   .zh {{ display:none; }}
   body.lang-zh .en {{ display:none; }}
   body.lang-zh .zh {{ display:inline; }}
@@ -125,7 +185,7 @@ def render_evolution_dashboard(
 <div class="wrap">
   <header>
     <div>
-      <h1>InferEvolve — <code>{target}</code></h1>
+      <h1>InferEvolve v0.2 — <code>{target}</code></h1>
       <div style="color:#94a3b8;font-size:13px;">
         <span class="en">Evolutionary Search + Zero-Restart Hot-Swap + RLVR Flywheel</span>
         <span class="zh">演化式搜索 + 免重启原子热替换 + 权重级 RLVR 闭环报告</span>
@@ -141,10 +201,18 @@ def render_evolution_dashboard(
     <div class="card"><div class="label"><span class="en">RLVR Trajectories</span><span class="zh">导出 RLVR 轨迹</span></div><div class="val">{int(rlvr.get('exported_trajectories', 0))}</div></div>
   </div>
 
-  <div class="panel">
-    <h2 style="margin-top:0;font-size:16px;"><span class="en">Fitness Progression</span><span class="zh">跨代适应度进化曲线</span></h2>
-    {svg}
+  <div class="grid2">
+    <div class="panel" style="margin-bottom:0;">
+      <h2 style="margin-top:0;font-size:16px;"><span class="en">Fitness Progression</span><span class="zh">跨代适应度进化曲线</span></h2>
+      {svg_curve}
+    </div>
+    <div class="panel" style="margin-bottom:0;display:flex;flex-direction:column;align-items:center;">
+      <h2 style="margin-top:0;font-size:16px;align-self:flex-start;"><span class="en">MAP-Elites Behavior Grid</span><span class="zh">MAP-Elites 行为热力图</span></h2>
+      {svg_heatmap}
+    </div>
   </div>
+
+  {diff_panel}
 
   <div class="panel">
     <h2 style="margin-top:0;font-size:16px;"><span class="en">UCB1 Mutator Bandit</span><span class="zh">UCB1 变异策略路由统计</span></h2>

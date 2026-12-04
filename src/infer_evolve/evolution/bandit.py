@@ -60,3 +60,20 @@ class UCB1MutatorBandit:
                 "mean_reward": round(self._reward_sum[arm.name] / n, 4) if n else 0.0,
             }
         return out
+
+    def export_state(self) -> Dict[str, object]:
+        return {
+            "counts": dict(self._counts),
+            "reward_sum": dict(self._reward_sum),
+            "total": int(self._total),
+        }
+
+    def restore_state(self, state: Dict[str, object]) -> None:
+        counts = state.get("counts") or {}
+        sums = state.get("reward_sum") or {}
+        if isinstance(counts, dict) and isinstance(sums, dict):
+            for arm in self.arms:
+                self._counts[arm.name] = int(counts.get(arm.name, 0))
+                self._reward_sum[arm.name] = float(sums.get(arm.name, 0.0))
+                self._pending[arm.name] = 0
+        self._total = int(state.get("total", sum(self._counts.values())))

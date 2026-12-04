@@ -120,5 +120,7 @@ class RunConfig:
     sandbox_url: str = ""
     sandbox_timeout_s: float = 30.0
     sandbox_memory_mb: int = 1024
+    max_workers: int = 1
+    resume: bool = False
     export_rlvr: bool = True
     target_kwargs: Dict[str, Any] = field(default_factory=dict)

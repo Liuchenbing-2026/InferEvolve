@@ -147,6 +147,17 @@ class IslandArchive:
     def all_candidates(self) -> List[Candidate]:
         return list(self._by_id.values())
 
+    def grid_snapshot(self) -> List[Dict[str, str]]:
+        return [{f"{k[0]},{k[1]}": cid for k, cid in g.items()} for g in self._grids]
+
+    def restore_grids(self, serialized: List[Dict[str, str]]) -> None:
+        self._grids = [{} for _ in range(self.num_islands)]
+        for idx, g in enumerate(serialized[: self.num_islands]):
+            for key, cid in g.items():
+                bx, by = (int(part) for part in key.split(","))
+                if cid in self._by_id:
+                    self._grids[idx][(bx, by)] = cid
+
     def summary(self) -> Dict[str, object]:
         best_cand = self.best()
         return {
