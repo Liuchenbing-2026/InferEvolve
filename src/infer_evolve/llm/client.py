@@ -126,6 +126,8 @@ class RuleBasedDemoClient(LLMClient):
             return self._mutate_aclgraph_policy(user_prompt, step)
         if "def place_kv_blocks(" in user_prompt:
             return self._mutate_kv_tiering(user_prompt, step)
+        if "def fused_add_rmsnorm(" in user_prompt:
+            return self._mutate_rmsnorm_fusion(user_prompt, step)
         return self._mutate_swe_patch(user_prompt, step)
 
     def _mutate_scheduler(self, prompt: str, step: Optional[int] = None) -> str:
@@ -403,6 +405,57 @@ class RuleBasedDemoClient(LLMClient):
                 "```python\n"
                 "def place_kv_blocks(blocks, hbm_cap_mb, dram_cap_mb, step):\n"
                 "    return {b['block_id']: 'hbm' for b in blocks}\n"
+                "```\n"
+            ),
+        ]
+        return variants[(step_idx - 1) % len(variants)]
+
+    def _mutate_rmsnorm_fusion(self, prompt: str, step: Optional[int] = None) -> str:
+        step_idx = self._step if step is None else step
+        variants: List[str] = [
+            (
+                "RATIONALE: Fuse residual addition and square-sum accumulation into one comprehension pass per token.\n"
+                "```python\n"
+                "from math import sqrt\n"
+                "from operator import add, mul\n"
+                "\n"
+                "def fused_add_rmsnorm(hidden, residual, weight, eps=1e-6):\n"
+                "    inv_d = 1.0 / len(weight)\n"
+                "    updated = [list(map(add, hr, rr)) for hr, rr in zip(hidden, residual)]\n"
+                "    normed = []\n"
+                "    for row in updated:\n"
+                "        inv_rms = 1.0 / sqrt(sum(map(mul, row, row)) * inv_d + eps)\n"
+                "        normed.append([v * inv_rms * w for v, w in zip(row, weight)])\n"
+                "    return normed, updated\n"
+                "```\n"
+            ),
+            (
+                "RATIONALE: Broken mutant omitting residual addition to verify FP32 accuracy lock.\n"
+                "```python\n"
+                "def fused_add_rmsnorm(hidden, residual, weight, eps=1e-6):\n"
+                "    return [list(r) for r in hidden], [list(r) for r in hidden]\n"
+                "```\n"
+            ),
+            (
+                "RATIONALE: Single-pass fused C-level map(add) + map(mul) with pre-scaled inverse RMS factor.\n"
+                "```python\n"
+                "from itertools import repeat\n"
+                "from math import sqrt\n"
+                "from operator import add, mul\n"
+                "\n"
+                "def fused_add_rmsnorm(hidden, residual, weight, eps=1e-6):\n"
+                "    inv_d = 1.0 / len(weight)\n"
+                "    updated = []\n"
+                "    normed = []\n"
+                "    append_u = updated.append\n"
+                "    append_n = normed.append\n"
+                "    for hr, rr in zip(hidden, residual):\n"
+                "        row = list(map(add, hr, rr))\n"
+                "        append_u(row)\n"
+                "        inv_rms = 1.0 / sqrt(sum(map(mul, row, row)) * inv_d + eps)\n"
+                "        scaled_w = map(mul, weight, repeat(inv_rms))\n"
+                "        append_n(list(map(mul, row, scaled_w)))\n"
+                "    return normed, updated\n"
                 "```\n"
             ),
         ]

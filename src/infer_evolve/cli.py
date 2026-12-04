@@ -18,6 +18,7 @@ from infer_evolve.guards.ast_guard import InferenceASTGuard
 from infer_evolve.sandbox.worker_server import serve_forever
 from infer_evolve.serving.live_probe import LiveServingProbe
 from infer_evolve.targets import GitRepoEvolutionTarget, list_targets
+from infer_evolve.telemetry.hardware import HardwareSafetyGate, collect_hardware_telemetry
 
 
 def _load_config(path: str) -> RunConfig:
@@ -64,7 +65,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
 def _cmd_evolve_repo(args: argparse.Namespace) -> int:
     target = GitRepoEvolutionTarget(
         repo_path=args.repo,
-        target_relpath=args.file,
+        target_relpaths=args.file,
         eval_cmd=args.eval_cmd,
         heldout_cmd=args.heldout_cmd,
         base_ref=args.base_ref,
@@ -150,6 +151,18 @@ def _cmd_sandbox_server(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_hardware_check(args: argparse.Namespace) -> int:
+    backend, devices = collect_hardware_telemetry(args.backend)
+    gate = HardwareSafetyGate(
+        device_ids=args.device_id,
+        max_temp_c=args.max_temp,
+        max_foreign_mem_mb=args.max_busy_mb,
+    )
+    result = gate.evaluate(backend, devices)
+    print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+    return 0 if result.ready else 1
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="infer-evolve",
@@ -176,9 +189,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_run.add_argument("--resume", action="store_true", help="Resume from checkpoint.json")
     p_run.set_defaults(func=_cmd_run)
 
-    p_repo = sub.add_parser("evolve-repo", help="Evolve a real target file in any Git repository via git worktree")
+    p_repo = sub.add_parser("evolve-repo", help="Evolve one or more real files in any Git repo via git worktree")
     p_repo.add_argument("--repo", required=True, help="Path to local Git repository checkout")
-    p_repo.add_argument("--file", required=True, help="Relative path to Python target file inside repo")
+    p_repo.add_argument(
+        "--file",
+        action="append",
+        required=True,
+        help="Relative path to target file inside repo (repeatable for multi-file evolution)",
+    )
     p_repo.add_argument("--eval-cmd", required=True, help="Benchmark/test command run inside isolated worktree")
     p_repo.add_argument("--heldout-cmd", default="", help="Optional held-out verification command")
     p_repo.add_argument("--base-ref", default="HEAD", help="Git ref for worktree checkout (default: HEAD)")
@@ -226,6 +244,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_sbx.add_argument("--timeout", type=float, default=60.0)
     p_sbx.add_argument("--memory-mb", type=int, default=2048)
     p_sbx.set_defaults(func=_cmd_sandbox_server)
+
+    p_hw = sub.add_parser("hardware-check", help="Check Ascend NPU / NVIDIA GPU health, temperature, and busy memory")
+    p_hw.add_argument("--backend", default="auto", choices=["auto", "ascend", "cuda"])
+    p_hw.add_argument("--device-id", action="append", default=[], help="Target device ID (repeatable)")
+    p_hw.add_argument("--max-temp", type=float, default=82.0, help="Max safe temperature in Celsius")
+    p_hw.add_argument("--max-busy-mb", type=int, default=2048, help="Max foreign process memory in MB")
+    p_hw.set_defaults(func=_cmd_hardware_check)
 
     args = parser.parse_args(argv)
     return int(args.func(args))

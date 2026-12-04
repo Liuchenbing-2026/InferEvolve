@@ -12,6 +12,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from infer_evolve.core.memory import SIMLedger
+from infer_evolve.core.multipatch import (
+    apply_multifile_patch,
+    is_multifile_bundle,
+    multifile_unified_diff,
+    pack_multifile_bundle,
+    unpack_multifile_bundle,
+)
 from infer_evolve.core.patcher import apply_llm_patch, extract_rationale, unified_diff
 from infer_evolve.core.types import (
     Candidate,
@@ -200,9 +207,28 @@ class RSIEngine:
             parts.append(f"\n## Self-Improvement Memory (SIM)\n{reflection}")
         return "\n".join(parts)
 
+    def _check_source_guard(self, code: str) -> GuardReport:
+        if not is_multifile_bundle(code):
+            return self.guard.check_candidate(code)
+        all_violations: List[GuardViolation] = []
+        all_warnings: List[GuardViolation] = []
+        for rel, content in unpack_multifile_bundle(code).items():
+            if not rel.endswith(".py"):
+                continue
+            rep = self.guard.check_candidate(content)
+            for v in rep.violations:
+                all_violations.append(
+                    GuardViolation(v.rule, f"{rel}: {v.message}", line=v.line, severity=v.severity)
+                )
+            for w in rep.warnings:
+                all_warnings.append(
+                    GuardViolation(w.rule, f"{rel}: {w.message}", line=w.line, severity=w.severity)
+                )
+        return GuardReport(passed=not all_violations, violations=all_violations, warnings=all_warnings)
+
     def _seed_archive(self) -> Candidate:
         seed_code = self.target.seed_code()
-        guard_report = self.guard.check_candidate(seed_code)
+        guard_report = self._check_source_guard(seed_code)
         eval_res = self.target.evaluate(
             seed_code,
             self.sandbox,
@@ -272,7 +298,14 @@ class RSIEngine:
             model=arm.model,
         )
         rationale = extract_rationale(raw_reply)
-        new_code, diff_txt, patch_err = apply_llm_patch(parent.code, raw_reply)
+        if is_multifile_bundle(parent.code):
+            mf = apply_multifile_patch(unpack_multifile_bundle(parent.code), raw_reply)
+            if not mf.ok:
+                new_code, diff_txt, patch_err = None, "", mf.error
+            else:
+                new_code, diff_txt, patch_err = pack_multifile_bundle(mf.updated_files), mf.combined_diff, ""
+        else:
+            new_code, diff_txt, patch_err = apply_llm_patch(parent.code, raw_reply)
         if new_code is None:
             cand = Candidate(
                 candidate_id=cand_id,
@@ -285,7 +318,7 @@ class RSIEngine:
             )
             return ("patch_error", cand, f"patch_error: {patch_err}")
 
-        guard_report = self.guard.check_candidate(new_code)
+        guard_report = self._check_source_guard(new_code)
         if not guard_report.passed:
             cand = Candidate(
                 candidate_id=cand_id,
@@ -481,8 +514,13 @@ class RSIEngine:
         if best is not None:
             best_path.write_text(best.code, encoding="utf-8")
             seed_code = self.target.seed_code()
-            fname = str(getattr(self.target, "target_relpath", "candidate.py"))
-            best_diff_text = unified_diff(seed_code, best.code, filename=fname)
+            if is_multifile_bundle(seed_code) or is_multifile_bundle(best.code):
+                best_diff_text = multifile_unified_diff(
+                    unpack_multifile_bundle(seed_code), unpack_multifile_bundle(best.code)
+                )
+            else:
+                fname = str(getattr(self.target, "target_relpath", "candidate.py"))
+                best_diff_text = unified_diff(seed_code, best.code, filename=fname)
             patch_path.write_text(best_diff_text, encoding="utf-8")
 
         rlvr_stats: Dict[str, int] = {}

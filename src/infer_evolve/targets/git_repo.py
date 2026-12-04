@@ -17,31 +17,33 @@ import time
 from pathlib import Path
 from typing import Dict, Optional, Sequence, Tuple
 
+from infer_evolve.core.multipatch import is_multifile_bundle, pack_multifile_bundle, unpack_multifile_bundle
 from infer_evolve.core.types import EvalResult
 from infer_evolve.sandbox.runner import SandboxBackend
 from infer_evolve.targets.base import EvolutionTarget, parse_result_marker
 
 
 class GitRepoEvolutionTarget(EvolutionTarget):
-    """Evolves a real file inside a Git repository using an ephemeral ``git worktree``.
+    """Evolves one or more real files inside a Git repository using an ephemeral ``git worktree``.
 
     For every candidate:
       1. Creates an isolated detached ``git worktree`` at ``base_ref`` (never modifies the user's repo).
-      2. Writes the mutated file into the isolated worktree (with workspace-escape check).
+      2. Writes the mutated file(s) into the isolated worktree (with workspace-escape check).
       3. Runs ``eval_cmd`` (and optional ``heldout_cmd``) inside the worktree.
       4. Parses either ``__INFER_EVOLVE_RESULT__<json>`` OR ``metric_regex`` from stdout.
       5. Tears down and prunes the ephemeral worktree cleanly in ``finally``.
     """
 
     name = "git_repo"
-    description = "Evolve a real target file inside any Git repository using isolated git worktrees"
+    description = "Evolve one or more real target files inside any Git repository using isolated git worktrees"
     default_guard_profile = "vllm_ascend"
 
     def __init__(
         self,
         *,
         repo_path: str,
-        target_relpath: str,
+        target_relpath: str = "",
+        target_relpaths: Sequence[str] = (),
         eval_cmd: str,
         heldout_cmd: str = "",
         base_ref: str = "HEAD",
@@ -54,7 +56,13 @@ class GitRepoEvolutionTarget(EvolutionTarget):
         self.repo_path = Path(repo_path).resolve()
         if not self.repo_path.is_dir():
             raise ValueError(f"repo_path does not exist: {self.repo_path}")
-        self.target_relpath = target_relpath
+        paths = [p for p in target_relpaths if p]
+        if target_relpath and target_relpath not in paths:
+            paths.insert(0, target_relpath)
+        if not paths:
+            raise ValueError("GitRepoEvolutionTarget requires target_relpath or target_relpaths")
+        self.target_relpaths: Tuple[str, ...] = tuple(paths)
+        self.target_relpath = self.target_relpaths[0]
         self.eval_cmd = eval_cmd
         self.heldout_cmd = heldout_cmd
         self.base_ref = base_ref
@@ -64,9 +72,13 @@ class GitRepoEvolutionTarget(EvolutionTarget):
         self.timeout_s = float(timeout_s)
         self.default_guard_profile = guard_profile
 
-        self._target_abs = self._safe_resolve(self.repo_path, target_relpath)
-        if not self._target_abs.is_file():
-            raise ValueError(f"target_relpath not found in repo: {target_relpath}")
+        self._target_abs_map: Dict[str, Path] = {}
+        for rel in self.target_relpaths:
+            abs_p = self._safe_resolve(self.repo_path, rel)
+            if not abs_p.is_file():
+                raise ValueError(f"target file not found in repo: {rel}")
+            self._target_abs_map[rel] = abs_p
+        self._target_abs = self._target_abs_map[self.target_relpath]
 
     @staticmethod
     def _safe_resolve(root: Path, rel_path: str) -> Path:
@@ -80,12 +92,24 @@ class GitRepoEvolutionTarget(EvolutionTarget):
         return Path(dest)
 
     def seed_code(self) -> str:
-        return self._target_abs.read_text(encoding="utf-8")
+        if len(self.target_relpaths) == 1:
+            return self._target_abs.read_text(encoding="utf-8")
+        return pack_multifile_bundle(
+            {rel: path.read_text(encoding="utf-8") for rel, path in self._target_abs_map.items()}
+        )
 
     def task_instructions(self) -> str:
         if self._instructions:
             return self._instructions
         direction = "maximize" if self.higher_is_better else "minimize"
+        if len(self.target_relpaths) > 1:
+            listed = ", ".join(f"`{p}`" for p in self.target_relpaths)
+            return (
+                f"Jointly optimize files {listed} in repository `{self.repo_path.name}` to {direction} "
+                f"the benchmark metric measured by `{self.eval_cmd}`.\n"
+                "Format edits with `=== FILE: <relpath> ===` headers followed by SEARCH/REPLACE hunks.\n"
+                "Preserve all public interfaces, pass all tests, and respect engineering redlines."
+            )
         return (
             f"Optimize `{self.target_relpath}` in repository `{self.repo_path.name}` to {direction} "
             f"the benchmark metric measured by `{self.eval_cmd}`.\n"
@@ -156,8 +180,14 @@ class GitRepoEvolutionTarget(EvolutionTarget):
             else:
                 shutil.copytree(self.repo_path, wt_dir)
 
-            dest_file = self._safe_resolve(wt_dir, self.target_relpath)
-            dest_file.write_text(candidate_code, encoding="utf-8")
+            if len(self.target_relpaths) > 1 or is_multifile_bundle(candidate_code):
+                file_map = unpack_multifile_bundle(candidate_code)
+                for rel, content in file_map.items():
+                    dest_file = self._safe_resolve(wt_dir, rel)
+                    dest_file.write_text(content, encoding="utf-8")
+            else:
+                dest_file = self._safe_resolve(wt_dir, self.target_relpath)
+                dest_file.write_text(candidate_code, encoding="utf-8")
 
             rc, out, err = self._run_cmd(self.eval_cmd, wt_dir)
             if rc != 0:
