@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from infer_evolve import __version__
+from infer_evolve.core.ada_islands import AdaEvolveConfig, AdaEvolveRunner
 from infer_evolve.core.engine import RSIEngine
 from infer_evolve.core.types import RunConfig
 from infer_evolve.guards.ast_guard import InferenceASTGuard
@@ -219,6 +220,26 @@ def _cmd_rsi_loop(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_evolve_islands(args: argparse.Namespace) -> int:
+    cfg = AdaEvolveConfig(
+        target=args.target,
+        output_dir=args.output_dir,
+        num_islands=args.islands,
+        generations=args.generations,
+        children_per_gen=args.children,
+        migration_interval=args.migration_interval,
+        migration_policy=args.migration_policy,
+        semantic_threshold=args.sim_threshold,
+        max_workers=args.workers,
+        llm_base_url=args.base_url,
+        llm_model=args.model,
+    )
+    summary = AdaEvolveRunner(cfg).run(verbose=True)
+    print("\n=== InferEvolve AdaEvolve Multi-Island Summary ===")
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="infer-evolve",
@@ -339,6 +360,31 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_wl.add_argument("--reload-base-url", default="", help="Optional vLLM/vLLM-Ascend URL for /v1/load_lora_adapter hot-reload")
     p_wl.add_argument("--output-dir", default="outputs/infer_evolve_weight_rsi")
     p_wl.set_defaults(func=_cmd_rsi_loop)
+
+    p_isl = sub.add_parser(
+        "evolve-islands",
+        help="Run AdaEvolve adaptive multi-island allocator + AST semantic rejection filter on a target",
+    )
+    p_isl.add_argument(
+        "--target",
+        default="vllm_ascend_triton_attention",
+        choices=[t["name"] for t in list_targets()],
+    )
+    p_isl.add_argument("--islands", type=int, default=3)
+    p_isl.add_argument("--generations", type=int, default=3)
+    p_isl.add_argument("--children", type=int, default=4)
+    p_isl.add_argument("--migration-interval", type=int, default=2)
+    p_isl.add_argument(
+        "--migration-policy",
+        default="best_to_worst",
+        choices=["best_to_worst", "ring", "hybrid"],
+    )
+    p_isl.add_argument("--sim-threshold", type=float, default=0.90)
+    p_isl.add_argument("--workers", type=int, default=1)
+    p_isl.add_argument("--base-url", default="")
+    p_isl.add_argument("--model", default="")
+    p_isl.add_argument("--output-dir", default="outputs/infer_evolve_islands")
+    p_isl.set_defaults(func=_cmd_evolve_islands)
 
     args = parser.parse_args(argv)
     return int(args.func(args))

@@ -10,6 +10,7 @@ from infer_evolve.targets.self_play_swe import SelfPlaySWETarget
 from infer_evolve.targets.vllm_ascend_aclgraph import VLLMAscendACLGraphTarget
 from infer_evolve.targets.vllm_ascend_kv_tiering import VLLMAscendKVTieringTarget
 from infer_evolve.targets.vllm_ascend_triton import VLLMAscendTritonTarget
+from infer_evolve.targets.vllm_ascend_triton_attention import VLLMAscendTritonAttentionTarget
 from infer_evolve.targets.vllm_scheduler import VLLMSchedulerTarget
 
 __all__ = [
@@ -19,6 +20,7 @@ __all__ = [
     "VLLMAscendACLGraphTarget",
     "VLLMAscendKVTieringTarget",
     "VLLMAscendRMSNormTarget",
+    "VLLMAscendTritonAttentionTarget",
     "VLLMAscendTritonTarget",
     "VLLMSchedulerTarget",
     "get_target",
