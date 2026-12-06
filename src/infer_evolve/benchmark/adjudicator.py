@@ -276,3 +276,6 @@ class ABBAInterleavedAdjudicator:
                 "candidate_std": round(math.sqrt(_mean([(x - c_mean) ** 2 for x in c_vals])), 6),
             },
         )
+
+
+PairedABBAPermutation = ABBAInterleavedAdjudicator

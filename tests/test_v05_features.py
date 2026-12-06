@@ -105,7 +105,8 @@ class _SpyCountingTarget(EvolutionTarget):
 
 class TestV05Features(unittest.TestCase):
     def test_version_and_target_registration(self) -> None:
-        self.assertEqual(__version__, "0.5.0")
+        parts = tuple(int(p) for p in __version__.split(".")[:3])
+        self.assertGreaterEqual(parts, (0, 5, 0))
         names = {t["name"] for t in list_targets()}
         self.assertIn("vllm_ascend_triton_attention", names)
 

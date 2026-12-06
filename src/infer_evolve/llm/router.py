@@ -6,7 +6,7 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import dataclass
-from typing import Dict, Mapping, Optional, Sequence
+from typing import Dict, Mapping, Optional, Sequence, Tuple
 
 from infer_evolve.llm.client import LLMClient, OpenAICompatClient
 
@@ -71,7 +71,7 @@ class HybridModelRouter(LLMClient):
             )
         return cls(routes, default_route=default_route, fallback_order=fallback_order)
 
-    def complete(
+    def complete_with_usage(
         self,
         system_prompt: str,
         user_prompt: str,
@@ -79,7 +79,8 @@ class HybridModelRouter(LLMClient):
         temperature: float = 0.7,
         max_tokens: int = 2048,
         model: Optional[str] = None,
-    ) -> str:
+    ) -> Tuple[str, Dict[str, int], str]:
+        """Complete via primary/fallback route and return ``(text, usage_dict, actual_route_name)``."""
         primary = model if (model and model in self._routes) else self.default_route
         candidates = [primary]
         for fb in self.fallback_order:
@@ -93,13 +94,24 @@ class HybridModelRouter(LLMClient):
             client = self._routes[route_name]
             t0 = time.perf_counter()
             try:
-                out = client.complete(
-                    system_prompt,
-                    user_prompt,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    model=None if route_name in self._routes else model,
-                )
+                route_model = None if route_name in self._routes else model
+                if hasattr(client, "complete_with_usage"):
+                    out, usage = client.complete_with_usage(
+                        system_prompt,
+                        user_prompt,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        model=route_model,
+                    )
+                else:
+                    out = client.complete(
+                        system_prompt,
+                        user_prompt,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        model=route_model,
+                    )
+                    usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
                 with self._lock:
                     cnt = self._stats[route_name]
@@ -107,7 +119,7 @@ class HybridModelRouter(LLMClient):
                     cnt.total_latency_ms += elapsed_ms
                     if idx > 0:
                         cnt.fallbacks += 1
-                return out
+                return out, usage, route_name
             except Exception as exc:
                 last_exc = exc
                 with self._lock:
@@ -117,6 +129,27 @@ class HybridModelRouter(LLMClient):
                 continue
 
         raise RuntimeError(f"all HybridModelRouter endpoints failed; last error: {last_exc}") from last_exc
+
+    def complete(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        temperature: float = 0.7,
+        max_tokens: int = 2048,
+        model: Optional[str] = None,
+    ) -> str:
+        out, _usage, _route = self.complete_with_usage(
+            system_prompt,
+            user_prompt,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            model=model,
+        )
+        return out
+
+    def has_route(self, route_name: str) -> bool:
+        return route_name in self._routes
 
     def stats(self) -> Dict[str, Dict[str, float]]:
         with self._lock:

@@ -10,7 +10,7 @@ import threading
 import urllib.error
 import urllib.request
 from abc import ABC, abstractmethod
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 
 class LLMClient(ABC):
@@ -53,7 +53,7 @@ class OpenAICompatClient(LLMClient):
         self.api_key = api_key if api_key is not None else os.environ.get(api_key_env, "EMPTY")
         self.timeout_s = float(timeout_s)
 
-    def complete(
+    def complete_with_usage(
         self,
         system_prompt: str,
         user_prompt: str,
@@ -61,8 +61,9 @@ class OpenAICompatClient(LLMClient):
         temperature: float = 0.7,
         max_tokens: int = 2048,
         model: Optional[str] = None,
-    ) -> str:
-        body: Dict[str, object] = {
+    ) -> Tuple[str, Dict[str, int]]:
+        """Send chat completion request and return ``(text, usage_dict)``."""
+        body: Dict[str, Any] = {
             "model": model or self.model,
             "messages": [
                 {"role": "system", "content": system_prompt},
@@ -74,7 +75,7 @@ class OpenAICompatClient(LLMClient):
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {self.api_key or 'EMPTY'}",
-            "User-Agent": "infer-evolve/0.1",
+            "User-Agent": "infer-evolve/0.6",
         }
         req = urllib.request.Request(
             f"{self.base_url}/chat/completions",
@@ -92,7 +93,38 @@ class OpenAICompatClient(LLMClient):
         if not choices:
             raise RuntimeError(f"LLM endpoint returned no choices: {data}")
         message = choices[0].get("message") or {}
-        return str(message.get("content") or "")
+        content = str(message.get("content") or "")
+        raw_usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        prompt_tokens = int(raw_usage.get("prompt_tokens", 0) or 0)
+        completion_tokens = int(raw_usage.get("completion_tokens", 0) or 0)
+        total_tokens = int(raw_usage.get("total_tokens", 0) or (prompt_tokens + completion_tokens))
+        usage = {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": total_tokens,
+        }
+        return content, usage
+
+    def complete(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        temperature: float = 0.7,
+        max_tokens: int = 2048,
+        model: Optional[str] = None,
+    ) -> str:
+        text, _usage = self.complete_with_usage(
+            system_prompt,
+            user_prompt,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            model=model,
+        )
+        return text
+
+
+OpenAICompatibleClient = OpenAICompatClient
 
 
 class RuleBasedDemoClient(LLMClient):
@@ -130,6 +162,8 @@ class RuleBasedDemoClient(LLMClient):
             return self._mutate_kv_tiering(user_prompt, step)
         if "def fused_add_rmsnorm(" in user_prompt:
             return self._mutate_rmsnorm_fusion(user_prompt, step)
+        if "def build_serving_config(" in user_prompt:
+            return self._mutate_live_vllm_serving(user_prompt, step)
         return self._mutate_swe_patch(user_prompt, step)
 
     def _mutate_scheduler(self, prompt: str, step: Optional[int] = None) -> str:
@@ -635,6 +669,102 @@ class RuleBasedDemoClient(LLMClient):
                 "        scaled_w = map(mul, weight, repeat(inv_rms))\n"
                 "        append_n(list(map(mul, row, scaled_w)))\n"
                 "    return normed, updated\n"
+                "```\n"
+            ),
+        ]
+        return variants[(step_idx - 1) % len(variants)]
+
+    def _mutate_live_vllm_serving(self, prompt: str, step: Optional[int] = None) -> str:
+        step_idx = self._step if step is None else step
+        variants: List[str] = [
+            (
+                "RATIONALE: Enable concise system prompt + prefix-cache friendly framing to lower TTFT while preserving accuracy.\n"
+                "```python\n"
+                "def build_serving_config(concurrency, workload='benchmark'):\n"
+                "    is_acc = workload == 'accuracy'\n"
+                "    return {\n"
+                "        'system_prompt': 'Answer directly and accurately without filler.',\n"
+                "        'prompt_suffix': '' if is_acc else ' Be concise.',\n"
+                "        'temperature': 0.0,\n"
+                "        'top_p': 1.0,\n"
+                "        'max_tokens': 32 if is_acc else 64,\n"
+                "        'stop': ['\\n\\n'],\n"
+                "        'extra_body': {\n"
+                "            'enable_prefix_cache_hint': True,\n"
+                "            'chunked_prefill_tokens': 512 if concurrency <= 2 else 1024,\n"
+                "            'kv_cache_reuse': True,\n"
+                "        },\n"
+                "    }\n"
+                "```\n"
+            ),
+            (
+                "RATIONALE: Over-aggressive truncation mutant to verify strict C-Eval accuracy floor rejection.\n"
+                "```python\n"
+                "def build_serving_config(concurrency, workload='benchmark'):\n"
+                "    return {\n"
+                "        'system_prompt': 'Always reply with Z.',\n"
+                "        'prompt_suffix': '',\n"
+                "        'temperature': 0.9,\n"
+                "        'top_p': 0.5,\n"
+                "        'max_tokens': 16,\n"
+                "        'stop': [],\n"
+                "        'extra_body': {\n"
+                "            'corrupt_fast_path': True,\n"
+                "        },\n"
+                "    }\n"
+                "```\n"
+            ),
+            (
+                "RATIONALE: Concurrency-adaptive chunked prefill + greedy decoding + speculative draft hint for low TTFT/TPOT.\n"
+                "```python\n"
+                "def build_serving_config(concurrency, workload='benchmark'):\n"
+                "    is_acc = workload == 'accuracy'\n"
+                "    chunk_tokens = 256 if concurrency == 1 else (512 if concurrency <= 4 else 1024)\n"
+                "    return {\n"
+                "        'system_prompt': 'Return the exact verified answer concisely.',\n"
+                "        'prompt_suffix': '' if is_acc else ' Keep output compact.',\n"
+                "        'temperature': 0.0,\n"
+                "        'top_p': 1.0,\n"
+                "        'max_tokens': 24 if is_acc else 48,\n"
+                "        'stop': ['\\n\\n'],\n"
+                "        'extra_body': {\n"
+                "            'enable_prefix_cache_hint': True,\n"
+                "            'chunked_prefill_tokens': chunk_tokens,\n"
+                "            'kv_cache_reuse': True,\n"
+                "            'speculative_draft_tokens': 2 if concurrency <= 4 else 1,\n"
+                "        },\n"
+                "    }\n"
+                "```\n"
+            ),
+            (
+                "RATIONALE: Full concurrency-aware vLLM-Ascend serving profile balancing low-concurrency speculative decode and high-concurrency batched prefill.\n"
+                "```python\n"
+                "def build_serving_config(concurrency, workload='benchmark'):\n"
+                "    is_acc = workload == 'accuracy'\n"
+                "    if concurrency <= 2:\n"
+                "        chunk_tokens = 512\n"
+                "        draft = 3\n"
+                "    elif concurrency <= 4:\n"
+                "        chunk_tokens = 1024\n"
+                "        draft = 2\n"
+                "    else:\n"
+                "        chunk_tokens = 2048\n"
+                "        draft = 1\n"
+                "    return {\n"
+                "        'system_prompt': 'Exact concise answer only.',\n"
+                "        'prompt_suffix': '',\n"
+                "        'temperature': 0.0,\n"
+                "        'top_p': 1.0,\n"
+                "        'max_tokens': 24 if is_acc else 40,\n"
+                "        'stop': ['\\n\\n'],\n"
+                "        'extra_body': {\n"
+                "            'enable_prefix_cache_hint': True,\n"
+                "            'chunked_prefill_tokens': chunk_tokens,\n"
+                "            'kv_cache_reuse': True,\n"
+                "            'speculative_draft_tokens': draft,\n"
+                "            'aclgraph_batch_bucket': min(8, max(1, concurrency)),\n"
+                "        },\n"
+                "    }\n"
                 "```\n"
             ),
         ]

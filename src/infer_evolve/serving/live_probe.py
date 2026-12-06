@@ -46,6 +46,8 @@ class ProbeSummary:
     baseline_match_rate: Optional[float] = None
     samples: Tuple[RequestSample, ...] = ()
     extra: Dict[str, Any] = field(default_factory=dict)
+    p50_ttft_ms: float = 0.0
+    p50_e2e_ms: float = 0.0
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -85,19 +87,36 @@ class LiveServingProbe:
         self.api_key = api_key if api_key is not None else os.environ.get(api_key_env, "EMPTY")
         self.timeout_s = float(timeout_s)
 
-    def _stream_one(self, idx: int, prompt: str, max_tokens: int, temperature: float) -> RequestSample:
-        body = {
+    def _stream_one(
+        self,
+        idx: int,
+        prompt: str,
+        max_tokens: int,
+        temperature: float,
+        *,
+        system_prompt: Optional[str] = None,
+        extra_body: Optional[Dict[str, Any]] = None,
+    ) -> RequestSample:
+        messages: List[Dict[str, str]] = []
+        if system_prompt:
+            messages.append({"role": "system", "content": str(system_prompt)})
+        messages.append({"role": "user", "content": prompt})
+        body: Dict[str, Any] = {
             "model": self.model,
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": messages,
             "max_tokens": int(max_tokens),
             "temperature": float(temperature),
             "stream": True,
         }
+        if extra_body:
+            for k, v in extra_body.items():
+                if k not in ("model", "messages", "stream"):
+                    body[k] = v
         headers = {
             "Content-Type": "application/json",
             "Accept": "text/event-stream",
             "Authorization": f"Bearer {self.api_key or 'EMPTY'}",
-            "User-Agent": "infer-evolve/0.2",
+            "User-Agent": "infer-evolve/0.6",
         }
         req = urllib.request.Request(
             f"{self.base_url}/chat/completions",
@@ -170,6 +189,8 @@ class LiveServingProbe:
         max_tokens: int = 64,
         temperature: float = 0.0,
         concurrency: int = 2,
+        system_prompt: Optional[str] = None,
+        extra_body: Optional[Dict[str, Any]] = None,
         baseline_receipt_path: Optional[str] = None,
         save_receipt_path: Optional[str] = None,
     ) -> ProbeSummary:
@@ -179,7 +200,15 @@ class LiveServingProbe:
         workers = max(1, min(int(concurrency), len(prompts)))
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = [
-                pool.submit(self._stream_one, idx, prompt, max_tokens, temperature)
+                pool.submit(
+                    self._stream_one,
+                    idx,
+                    prompt,
+                    max_tokens,
+                    temperature,
+                    system_prompt=system_prompt,
+                    extra_body=extra_body,
+                )
                 for idx, prompt in enumerate(prompts)
             ]
             samples = [f.result() for f in futures]
@@ -222,6 +251,13 @@ class LiveServingProbe:
             est_tokens_per_sec=round(total_chunks / wall_s, 3),
             baseline_match_rate=match_rate,
             samples=tuple(samples),
+            extra={
+                "p50_tpot_ms": round(_percentile(tpots, 0.50), 3),
+                "p95_tpot_ms": round(_percentile(tpots, 0.95), 3),
+                "wall_s": round(wall_s, 4),
+            },
+            p50_ttft_ms=round(_percentile(ttfts, 0.50), 3),
+            p50_e2e_ms=round(_percentile(e2es, 0.50), 3),
         )
         if save_receipt_path:
             dest = Path(save_receipt_path)

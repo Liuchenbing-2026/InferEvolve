@@ -8,14 +8,18 @@ import json
 import platform
 import shutil
 import sys
+from dataclasses import asdict
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from infer_evolve import __version__
+from infer_evolve.benchmark.bon_compare import BestOfNComparator
 from infer_evolve.core.ada_islands import AdaEvolveConfig, AdaEvolveRunner
 from infer_evolve.core.engine import RSIEngine
 from infer_evolve.core.types import RunConfig
 from infer_evolve.guards.ast_guard import InferenceASTGuard
+from infer_evolve.llm.client import LLMClient
+from infer_evolve.llm.mutator import LiveLLMCodeMutator
 from infer_evolve.rsi import (
     CommandTrainerHook,
     LoRAReloadHook,
@@ -27,7 +31,13 @@ from infer_evolve.rsi import (
 )
 from infer_evolve.sandbox.worker_server import serve_forever
 from infer_evolve.serving.live_probe import LiveServingProbe
-from infer_evolve.targets import GitRepoEvolutionTarget, list_targets
+from infer_evolve.targets import (
+    GitRepoEvolutionTarget,
+    LiveVLLMServingTarget,
+    LocalMockVLLMServer,
+    list_targets,
+    load_accuracy_cases_jsonl,
+)
 from infer_evolve.telemetry.hardware import HardwareSafetyGate, collect_hardware_telemetry
 
 
@@ -220,6 +230,19 @@ def _cmd_rsi_loop(args: argparse.Namespace) -> int:
     return 0
 
 
+def _parse_concurrency_list(raw: str) -> Tuple[int, ...]:
+    vals: List[int] = []
+    for part in str(raw or "1,2,4,8").split(","):
+        s = part.strip()
+        if not s:
+            continue
+        v = int(s)
+        if v < 1:
+            raise ValueError(f"concurrency values must be >= 1, got {v}")
+        vals.append(v)
+    return tuple(vals) if vals else (1,)
+
+
 def _cmd_evolve_islands(args: argparse.Namespace) -> int:
     cfg = AdaEvolveConfig(
         target=args.target,
@@ -238,6 +261,150 @@ def _cmd_evolve_islands(args: argparse.Namespace) -> int:
     print("\n=== InferEvolve AdaEvolve Multi-Island Summary ===")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0
+
+
+def _cmd_evolve_vllm(args: argparse.Namespace) -> int:
+    if not args.mock_demo and not args.vllm_base:
+        print(
+            "Error: specify --vllm-base <URL> for a live vLLM/vLLM-Ascend endpoint, or pass --mock-demo.",
+            file=sys.stderr,
+        )
+        return 2
+
+    concurrencies = _parse_concurrency_list(args.concurrency)
+    acc_cases = load_accuracy_cases_jsonl(args.ceval_file) if args.ceval_file else None
+    hw_gate = None if args.no_hardware_gate else HardwareSafetyGate()
+
+    mock_srv: Optional[LocalMockVLLMServer] = None
+    try:
+        if args.mock_demo:
+            mock_srv = LocalMockVLLMServer(base_ttft_ms=14.0, base_tpot_ms=3.0).start()
+            vllm_base = mock_srv.base_url
+            vllm_model = args.vllm_model or "mock-vllm-ascend"
+        else:
+            vllm_base = args.vllm_base
+            vllm_model = args.vllm_model
+
+        target = LiveVLLMServingTarget(
+            base_url=vllm_base,
+            model=vllm_model,
+            concurrency_levels=concurrencies,
+            prompts_per_concurrency=args.prompts_per_level,
+            approx_input_tokens=args.input_tokens,
+            accuracy_cases=acc_cases,
+            min_accuracy=args.min_accuracy,
+            hardware_gate=hw_gate,
+            timeout_s=args.timeout,
+        )
+
+        mutator = LiveLLMCodeMutator(
+            base_url=args.llm_base,
+            model=args.llm_model,
+            strong_base_url=args.llm_strong_base,
+            strong_model=args.llm_strong_model,
+            api_key_env=args.llm_api_key_env,
+            offline_fallback=True,
+            allow_empty_api_key=bool(args.llm_base and args.llm_model and not args.require_api_key),
+        )
+
+        budget = max(1, int(args.budget))
+        children = min(4, budget)
+        generations = max(1, (budget + children - 1) // children)
+        cfg = AdaEvolveConfig(
+            target="live_vllm_serving",
+            output_dir=args.output_dir,
+            num_islands=min(3, max(1, budget)),
+            generations=generations,
+            children_per_gen=children,
+            migration_interval=max(1, generations // 2),
+            semantic_threshold=args.sim_threshold,
+            guard_profile="vllm_ascend",
+            seed=args.seed,
+        )
+        runner = AdaEvolveRunner(cfg, target=target, llm=mutator)
+        summary: Dict[str, Any] = runner.run(verbose=True)
+        summary["mode"] = "live_vllm_mve0"
+        summary["vllm_base_url"] = vllm_base
+        summary["vllm_model"] = vllm_model
+        summary["mock_demo"] = bool(args.mock_demo)
+        summary["concurrency_levels"] = list(concurrencies)
+        summary["min_accuracy"] = float(args.min_accuracy)
+        summary["mutator_telemetry"] = mutator.telemetry()
+
+        best_cand = runner.islands.best()
+        if args.abba_pairs >= 2 and best_cand is not None and best_cand.candidate_id != "g00_seed":
+            adj = target.adjudicate_against_baseline(
+                best_cand.code,
+                num_pairs=args.abba_pairs,
+                warmup_runs=1,
+                metric="score",
+                seed=args.seed,
+            )
+            summary["adjudication"] = asdict(adj)
+
+        out_summary = Path(args.output_dir) / "run_summary.json"
+        out_summary.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print("\n=== InferEvolve v0.6 MVE-0 Live vLLM Summary ===")
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return 0
+    finally:
+        if mock_srv is not None:
+            mock_srv.stop()
+
+
+def _cmd_compare_bon(args: argparse.Namespace) -> int:
+    mock_srv: Optional[LocalMockVLLMServer] = None
+    try:
+        target_obj = None
+        if args.target == "live_vllm_serving":
+            concurrencies = _parse_concurrency_list(args.concurrency)
+            if args.mock_demo or not args.vllm_base:
+                mock_srv = LocalMockVLLMServer(base_ttft_ms=10.0, base_tpot_ms=2.0).start()
+                vllm_base = mock_srv.base_url
+                vllm_model = args.vllm_model or "mock-vllm-ascend"
+            else:
+                vllm_base = args.vllm_base
+                vllm_model = args.vllm_model
+            target_obj = LiveVLLMServingTarget(
+                base_url=vllm_base,
+                model=vllm_model,
+                concurrency_levels=concurrencies,
+                prompts_per_concurrency=2,
+                approx_input_tokens=64,
+                min_accuracy=args.min_accuracy,
+            )
+
+        llm_factory: Optional[Callable[[int], LLMClient]] = None
+        if args.llm_base and args.llm_model:
+            def _make_live_mutator(_seed: int) -> LLMClient:
+                return LiveLLMCodeMutator(
+                    base_url=args.llm_base,
+                    model=args.llm_model,
+                    strong_base_url=args.llm_strong_base,
+                    strong_model=args.llm_strong_model,
+                    api_key_env=args.llm_api_key_env,
+                    offline_fallback=True,
+                )
+            llm_factory = _make_live_mutator
+
+        comp = BestOfNComparator(
+            target=target_obj,
+            target_name=args.target,
+            eval_budget=args.budget,
+            num_trials=args.trials,
+            num_islands=args.islands,
+            semantic_threshold=args.sim_threshold,
+            base_seed=args.seed,
+            llm_factory=llm_factory,
+            output_dir=args.output_dir,
+        )
+        report = comp.run(verbose=True)
+        print("\n=== InferEvolve v0.6 Evolution vs Best-of-N Summary ===")
+        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+        return 0
+    finally:
+        if mock_srv is not None:
+            mock_srv.stop()
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -385,6 +552,64 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_isl.add_argument("--model", default="")
     p_isl.add_argument("--output-dir", default="outputs/infer_evolve_islands")
     p_isl.set_defaults(func=_cmd_evolve_islands)
+
+    p_vllm = sub.add_parser(
+        "evolve-vllm",
+        help="MVE-0: evolve serving configs against a live OpenAI-compatible vLLM/vLLM-Ascend SSE endpoint",
+    )
+    p_vllm.add_argument("--vllm-base", default="", help="Live vLLM / vLLM-Ascend OpenAI base URL")
+    p_vllm.add_argument("--vllm-model", default="vllm-ascend-model", help="Served model name on vLLM endpoint")
+    p_vllm.add_argument("--llm-base", default="", help="Optional mutator LLM OpenAI base URL")
+    p_vllm.add_argument("--llm-model", default="", help="Optional mutator LLM model name")
+    p_vllm.add_argument("--llm-strong-base", default="", help="Optional strong-tier LLM base URL for escalation")
+    p_vllm.add_argument("--llm-strong-model", default="", help="Optional strong-tier LLM model name")
+    p_vllm.add_argument("--llm-api-key-env", default="INFER_EVOLVE_API_KEY")
+    p_vllm.add_argument("--require-api-key", action="store_true", help="Require non-empty API key for live LLM")
+    p_vllm.add_argument(
+        "--concurrency",
+        default="1,2,4,8",
+        help="Comma-separated concurrency levels (default: 1,2,4,8)",
+    )
+    p_vllm.add_argument("--budget", type=int, default=6, help="Total candidate proposal budget")
+    p_vllm.add_argument("--min-accuracy", type=float, default=0.95, help="Strict accuracy / C-Eval floor")
+    p_vllm.add_argument("--input-tokens", type=int, default=128, help="Approx benchmark prompt tokens (1024 for 1k/1k)")
+    p_vllm.add_argument("--prompts-per-level", type=int, default=4, help="Prompts per concurrency level")
+    p_vllm.add_argument("--ceval-file", default="", help="Optional JSONL file of C-Eval accuracy cases")
+    p_vllm.add_argument("--sim-threshold", type=float, default=0.90)
+    p_vllm.add_argument("--abba-pairs", type=int, default=6, help="AB/BA baseline vs best pairs (0 to skip)")
+    p_vllm.add_argument("--no-hardware-gate", action="store_true", help="Disable pre/post HardwareSafetyGate")
+    p_vllm.add_argument("--timeout", type=float, default=60.0)
+    p_vllm.add_argument("--mock-demo", action="store_true", help="Run offline end-to-end with local SSE mock vLLM")
+    p_vllm.add_argument("--seed", type=int, default=42)
+    p_vllm.add_argument("--output-dir", default="outputs/infer_evolve_vllm")
+    p_vllm.set_defaults(func=_cmd_evolve_vllm)
+
+    p_bon = sub.add_parser(
+        "compare-bon",
+        help="Equal-budget controlled benchmark: Evolution (AdaEvolve+CMP+AST) vs Best-of-N sampling",
+    )
+    p_bon.add_argument(
+        "--target",
+        default="vllm_ascend_triton_attention",
+        choices=[t["name"] for t in list_targets()],
+    )
+    p_bon.add_argument("--budget", type=int, default=8, help="Equal evaluation call budget per trial")
+    p_bon.add_argument("--trials", type=int, default=3, help="Number of paired seed trials")
+    p_bon.add_argument("--islands", type=int, default=3, help="Number of AdaEvolve islands")
+    p_bon.add_argument("--sim-threshold", type=float, default=0.90)
+    p_bon.add_argument("--llm-base", default="", help="Optional live mutator LLM base URL")
+    p_bon.add_argument("--llm-model", default="", help="Optional live mutator LLM model name")
+    p_bon.add_argument("--llm-strong-base", default="")
+    p_bon.add_argument("--llm-strong-model", default="")
+    p_bon.add_argument("--llm-api-key-env", default="INFER_EVOLVE_API_KEY")
+    p_bon.add_argument("--vllm-base", default="", help="Live vLLM base URL when --target live_vllm_serving")
+    p_bon.add_argument("--vllm-model", default="vllm-ascend-model")
+    p_bon.add_argument("--concurrency", default="1,2", help="Concurrency levels when --target live_vllm_serving")
+    p_bon.add_argument("--min-accuracy", type=float, default=0.95)
+    p_bon.add_argument("--mock-demo", action="store_true", help="Use local SSE mock server for live_vllm_serving")
+    p_bon.add_argument("--seed", type=int, default=42)
+    p_bon.add_argument("--output-dir", default="outputs/infer_evolve_bon")
+    p_bon.set_defaults(func=_cmd_compare_bon)
 
     args = parser.parse_args(argv)
     return int(args.func(args))

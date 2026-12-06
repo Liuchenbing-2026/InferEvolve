@@ -3,9 +3,18 @@
 
 from __future__ import annotations
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
-from infer_evolve.benchmark import ABBAInterleavedAdjudicator, AdjudicationReport, QualityGate
+from infer_evolve.benchmark import (
+    ABBAInterleavedAdjudicator,
+    AdjudicationReport,
+    BestOfNComparator,
+    BoNComparisonReport,
+    PairedABBAPermutation,
+    QualityGate,
+    TrialComparison,
+    render_bon_report,
+)
 from infer_evolve.core.ada_islands import (
     AdaEvolveConfig,
     AdaEvolveRunner,
@@ -19,6 +28,8 @@ from infer_evolve.core.semantic_filter import FilterDecision, SemanticRejectionF
 from infer_evolve.core.types import Candidate, EvalResult, GuardReport, RunConfig
 from infer_evolve.guards.ast_guard import InferenceASTGuard
 from infer_evolve.hotswap import GraphEpochGuard, HotSwapReceipt, LiveHotSwapRuntime, StaleGraphError
+from infer_evolve.llm.client import OpenAICompatibleClient
+from infer_evolve.llm.mutator import LiveLLMCodeMutator, MutationOutcome
 from infer_evolve.llm.router import HybridModelRouter
 from infer_evolve.rsi import (
     ChallengerTask,
@@ -38,8 +49,11 @@ from infer_evolve.rsi import (
 )
 from infer_evolve.serving import LiveServingProbe, ProbeSummary
 from infer_evolve.targets import (
+    AccuracyCase,
     EvolutionTarget,
     GitRepoEvolutionTarget,
+    LiveVLLMServingTarget,
+    LocalMockVLLMServer,
     VLLMAscendTritonAttentionTarget,
     get_target,
     list_targets,
@@ -58,10 +72,13 @@ from infer_evolve.viz import render_evolution_dashboard, render_rsi_report
 __all__ = [
     "__version__",
     "ABBAInterleavedAdjudicator",
+    "AccuracyCase",
     "AdaEvolveConfig",
     "AdaEvolveRunner",
     "AdaIslandManager",
     "AdjudicationReport",
+    "BestOfNComparator",
+    "BoNComparisonReport",
     "Candidate",
     "ChallengerTask",
     "CheckpointRecord",
@@ -79,13 +96,19 @@ __all__ = [
     "InferenceASTGuard",
     "IslandState",
     "LiveHotSwapRuntime",
+    "LiveLLMCodeMutator",
     "LiveServingProbe",
+    "LiveVLLMServingTarget",
+    "LocalMockVLLMServer",
     "LoRAReloadHook",
     "MetaEvalResult",
     "MetaPolicyCandidate",
     "MetaRSIEvolver",
     "MigrationEvent",
     "MultiFilePatchResult",
+    "MutationOutcome",
+    "OpenAICompatibleClient",
+    "PairedABBAPermutation",
     "ProbeSummary",
     "QualityGate",
     "RSIEngine",
@@ -97,6 +120,7 @@ __all__ = [
     "SemanticRejectionFilter",
     "StaleGraphError",
     "TrainerHook",
+    "TrialComparison",
     "VLLMAscendTritonAttentionTarget",
     "WeightClosedLoopConfig",
     "WeightClosedLoopCoordinator",
@@ -108,6 +132,7 @@ __all__ = [
     "parse_npu_smi_info",
     "parse_nvidia_smi_csv",
     "register_target",
+    "render_bon_report",
     "render_evolution_dashboard",
     "render_rsi_report",
 ]

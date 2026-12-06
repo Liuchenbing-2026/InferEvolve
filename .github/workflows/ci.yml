@@ -28,5 +28,7 @@ jobs:
           PYTHONPATH=src python -m infer_evolve.cli self-improve --meta-generations 1 --candidates 2 --inner-generations 1 --inner-children 2 --output-dir /tmp/ci-meta
           PYTHONPATH=src python -m infer_evolve.cli rsi-loop --target vllm_scheduler --rounds 1 --generations 2 --children 2 --output-dir /tmp/ci-wl
           PYTHONPATH=src python -m infer_evolve.cli evolve-islands --target vllm_ascend_triton_attention --islands 3 --generations 3 --children 3 --output-dir /tmp/ci-islands
+          PYTHONPATH=src python -m infer_evolve.cli evolve-vllm --mock-demo --concurrency 1,2 --budget 4 --prompts-per-level 2 --abba-pairs 4 --output-dir /tmp/ci-vllm
+          PYTHONPATH=src python -m infer_evolve.cli compare-bon --target vllm_ascend_triton_attention --budget 6 --trials 2 --output-dir /tmp/ci-bon
       - name: Custom target example
         run: PYTHONPATH=src python examples/custom_target_example.py

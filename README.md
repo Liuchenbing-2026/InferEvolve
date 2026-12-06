@@ -6,16 +6,18 @@
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-%3E%3D3.9-green.svg)](pyproject.toml)
-[![Version](https://img.shields.io/badge/Version-0.5.0-blue.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/Version-0.6.0-blue.svg)](pyproject.toml)
 [![Zero Core Deps](https://img.shields.io/badge/Core%20Dependencies-stdlib%20only-brightgreen.svg)](pyproject.toml)
 
-**InferEvolve** unifies **true Recursive Self-Improvement (RSI) closed loops**, **adaptive multi-island evolutionary search**, and **production LLM inference engineering** — running on pure Python >= 3.9 standard library:
+**InferEvolve** unifies **true Recursive Self-Improvement (RSI) closed loops**, **production live LLM + vLLM-Ascend MVE-0 harnesses**, **equal-budget Evolution vs Best-of-N benchmarking**, and **adaptive multi-island evolutionary search** — running on pure Python >= 3.9 standard library:
 
-1. **AdaEvolve Adaptive Multi-Island Engine + Semantic Pre-Filter (`infer-evolve evolve-islands`)** — `AdaIslandManager` reallocates evaluation budgets dynamically via per-island improvement-velocity EMA + UCB1/softmax with reserved exploration floors, periodic ring/best-to-worst elite migration with duplicate suppression, and Shannon diversity entropy (`snapshot()`). Paired with ShinkaEvolve-style `SemanticRejectionFilter` (AST alpha-renaming + structural AST n-gram Jaccard + TF-IDF trigram cosine) to reject syntactic clones *before* expensive sandbox execution.
-2. **Darwin / HGM Recursive Meta-Self-Improvement (`infer-evolve self-improve`)** — `MetaRSIEvolver` mutates, AST-audits, and benchmarks **InferEvolve's own search & selection meta-policy** across real train + held-out inference targets, enforcing strict monotonic promotion (`meta_g00 -> meta_g01 -> meta_g02`) and logging the full self-modification lineage (`meta_lineage.jsonl`).
-3. **Challenger ⇄ Solver Self-Play Co-Evolution (`infer-evolve self-play`)** — `SelfPlayCoevolver` (AZR / R-Zero / Twinkle paradigm) co-evolves an adversarial **Challenger** (synthesizing Oracle-verified workloads rewarded in the learnability sweet spot × TF-IDF novelty) against a **Solver** protected by **frozen held-out anchors**, exporting dual `challenger_rlvr.jsonl` + `solver_rlvr.jsonl`.
-4. **Weight-Closed-Loop RSI Coordinator (`infer-evolve rsi-loop`)** — Orchestrates `Rollout -> Dead-Group RLVR Filter -> TrainerHook (ms-swift OPSD / verl GRPO / twinkle) -> Live LoRA Hot-Reload (/v1/load_lora_adapter) -> Frozen-Anchor AB/BA Adjudicator`, automatically **rolling back** live serving weights whenever a checkpoint fails quality or regression gates.
-5. **Ascend NPU Kernel & Production Inference Toolkit** — Includes `vllm_ascend_triton_attention` (Ascend 910B / Atlas A3 blocked PagedAttention + Vector-Cube overlap + 192 KB UB gate + `1e-4` online-softmax accuracy lock), multi-file atomic `git worktree` repo evolution (`evolve-repo` emitting `git apply`-ready `best_patch.diff`), zero-restart `LiveHotSwapRuntime` + `GraphEpochGuard` (`StaleGraphError`), `HybridModelRouter`, Ascend `npu-smi` & `nvidia-smi` `HardwareSafetyGate`, live SSE `probe-server`, decoupled `sandbox-server`, and offline bilingual EN/中文 HTML dashboards.
+1. **Production MVE-0 Live LLM + vLLM-Ascend Harness (`infer-evolve evolve-vllm`)** — `LiveLLMCodeMutator` connects to any OpenAI-compatible `/v1/chat/completions` endpoint with `HybridModelRouter` weak/strong escalation on stagnation or generation interval, `SEARCH/REPLACE` + fenced Python/JSON parsing, `ast.parse`/`json.loads` pre-checks with automatic repair retries, token/latency telemetry, and deterministic offline fallback. Paired with `LiveVLLMServingTarget` streaming real SSE TTFT/TPOT/P50/P95/tok/s across configurable concurrency sweeps (`1,2,4,8` supporting the `1k/1k` profile), enforcing a strict C-Eval exactness floor (`exact`/`contains`/`regex`, rejecting fast-but-wrong outputs & `ignore_eos=True`), pre/post `HardwareSafetyGate`, and `PairedABBAPermutation` baseline-vs-candidate adjudication.
+2. **Equal-Budget Evolution vs Best-of-N Comparator (`infer-evolve compare-bon`)** — `BestOfNComparator` runs controlled paired-seed trials pitting **Evolution (AdaEvolve multi-island + HGM CMP + AST `SemanticRejectionFilter`)** against **Best-of-N independent sampling** under an identical evaluation call cap, reporting paired win rate, score delta, pre-eval clone savings, wall-clock & per-eval efficiency, and exporting JSON + standalone bilingual CN/EN HTML report cards.
+3. **AdaEvolve Adaptive Multi-Island Engine + Semantic Pre-Filter (`infer-evolve evolve-islands`)** — `AdaIslandManager` reallocates evaluation budgets dynamically via per-island improvement-velocity EMA + UCB1/softmax with reserved exploration floors, periodic ring/best-to-worst elite migration with duplicate suppression, and Shannon diversity entropy (`snapshot()`). Paired with ShinkaEvolve-style `SemanticRejectionFilter` (AST alpha-renaming + structural AST n-gram Jaccard + TF-IDF trigram cosine) to reject syntactic clones *before* expensive sandbox execution.
+4. **Darwin / HGM Recursive Meta-Self-Improvement (`infer-evolve self-improve`)** — `MetaRSIEvolver` mutates, AST-audits, and benchmarks **InferEvolve's own search & selection meta-policy** across real train + held-out inference targets, enforcing strict monotonic promotion (`meta_g00 -> meta_g01 -> meta_g02`) and logging the full self-modification lineage (`meta_lineage.jsonl`).
+5. **Challenger ⇄ Solver Self-Play Co-Evolution (`infer-evolve self-play`)** — `SelfPlayCoevolver` (AZR / R-Zero / Twinkle paradigm) co-evolves an adversarial **Challenger** (synthesizing Oracle-verified workloads rewarded in the learnability sweet spot × TF-IDF novelty) against a **Solver** protected by **frozen held-out anchors**, exporting dual `challenger_rlvr.jsonl` + `solver_rlvr.jsonl`.
+6. **Weight-Closed-Loop RSI Coordinator (`infer-evolve rsi-loop`)** — Orchestrates `Rollout -> Dead-Group RLVR Filter -> TrainerHook (ms-swift OPSD / verl GRPO / twinkle) -> Live LoRA Hot-Reload (/v1/load_lora_adapter) -> Frozen-Anchor AB/BA Adjudicator`, automatically **rolling back** live serving weights whenever a checkpoint fails quality or regression gates.
+7. **Ascend NPU Kernel & Production Inference Toolkit** — Includes `vllm_ascend_triton_attention` (Ascend 910B / Atlas A3 blocked PagedAttention + Vector-Cube overlap + 192 KB UB gate + `1e-4` online-softmax accuracy lock), multi-file atomic `git worktree` repo evolution (`evolve-repo` emitting `git apply`-ready `best_patch.diff`), zero-restart `LiveHotSwapRuntime` + `GraphEpochGuard` (`StaleGraphError`), `HybridModelRouter`, Ascend `npu-smi` & `nvidia-smi` `HardwareSafetyGate`, live SSE `probe-server`, decoupled `sandbox-server`, and offline bilingual EN/中文 HTML dashboards.
 
 ---
 
@@ -39,41 +41,59 @@ flowchart LR
 git clone <YOUR_REPO_URL> infer-evolve
 cd infer-evolve
 
-# 1) AdaEvolve adaptive multi-island + AST semantic pre-filter on Ascend PagedAttention
+# 1) MVE-0 Live vLLM/vLLM-Ascend serving evolution (offline --mock-demo OR point at live server)
+PYTHONPATH=src python3 -m infer_evolve.cli evolve-vllm \
+  --mock-demo --concurrency 1,2,4,8 --budget 6 --min-accuracy 0.95 \
+  --output-dir outputs/mve0_vllm
+
+#    Or target a live Ascend vLLM-Ascend endpoint directly (1k/1k × c=1,2,4,8):
+# PYTHONPATH=src python3 -m infer_evolve.cli evolve-vllm \
+#   --vllm-base http://<SERVER_HOST>:8000/v1 --vllm-model <MODEL_NAME> \
+#   --llm-base http://<LLM_HOST>:8001/v1 --llm-model <CODER_MODEL> \
+#   --concurrency 1,2,4,8 --input-tokens 1024 --budget 12 --min-accuracy 0.95
+
+# 2) Equal-budget Evolution vs Best-of-N benchmark (writes JSON + bilingual CN/EN HTML card)
+PYTHONPATH=src python3 -m infer_evolve.cli compare-bon \
+  --target vllm_ascend_triton_attention --budget 8 --trials 3 --islands 3 \
+  --output-dir outputs/bon_compare
+
+# 3) AdaEvolve adaptive multi-island + AST semantic pre-filter on Ascend PagedAttention
 PYTHONPATH=src python3 -m infer_evolve.cli evolve-islands \
   --target vllm_ascend_triton_attention --islands 3 --generations 3 --children 4 \
   --output-dir outputs/ada_triton_attn
 
-# 2) Darwin/HGM recursive meta-self-improvement (evolves InferEvolve's own policy)
+# 4) Darwin/HGM recursive meta-self-improvement (evolves InferEvolve's own policy)
 PYTHONPATH=src python3 -m infer_evolve.cli self-improve \
   --meta-generations 2 --candidates 2 --output-dir outputs/meta_rsi
 
-# 3) Challenger <-> Solver self-play co-evolution (dual RLVR datasets + rsi_report.html)
+# 5) Challenger <-> Solver self-play co-evolution (dual RLVR datasets + rsi_report.html)
 PYTHONPATH=src python3 -m infer_evolve.cli self-play \
   --rounds 2 --tasks-per-round 3 --children 3 --output-dir outputs/self_play
 
-# 4) Weight-closed-loop RSI (rollout -> RLVR -> train hook -> live LoRA reload -> AB/BA gate)
+# 6) Weight-closed-loop RSI (rollout -> RLVR -> train hook -> live LoRA reload -> AB/BA gate)
 PYTHONPATH=src python3 -m infer_evolve.cli rsi-loop \
   --target vllm_scheduler --rounds 2 --output-dir outputs/weight_rsi
 
-# 5) Multi-file real Git repository evolution on vLLM-Ascend / vLLM / SGLang
+# 7) Multi-file real Git repository evolution on vLLM-Ascend / vLLM / SGLang
 PYTHONPATH=src python3 -m infer_evolve.cli evolve-repo \
   --repo /path/to/vllm-ascend \
   --file vllm_ascend/ops/triton/activation/swiglu_quant.py \
   --file vllm_ascend/worker/model_runner_v1.py \
   --eval-cmd "python3 bench_train.py" \
   --heldout-cmd "python3 bench_heldout.py" \
-  --base-url http://<VLLM_ASCEND_HOST>:8000/v1 --model <MODEL_NAME>
+  --base-url http://<SERVER_HOST>:8000/v1 --model <MODEL_NAME>
 ```
 
 ---
 
-## Verified v0.5.0 Benchmarks (Live CPU Baseline)
+## Verified v0.6.0 Benchmarks (Local CPU + Local SSE Mock Baseline)
 
-Measured locally on Python 3.9.6 (`39 / 39` unit & E2E tests PASS). Live NPU targets automatically detect `torch_npu` (`npu_live`) on Ascend hosts and label CPU runs transparently (`cpu_roofline_dryrun` / `cpu_functional_verify`).
+Measured locally on BOTH Python 3.9.6 and Python 3.12 (`45 / 45` unit & E2E tests PASS, 0 failures, 0 warnings). Live physical Ascend NPU MVE-0 runs await an authorized Ascend server; live NPU targets automatically detect `torch_npu` / `npu-smi` on Ascend hosts and label CPU/mock runs transparently.
 
 | Mode / Target | Seed | Evolved / Final | Key Verified Signal |
 | --- | ---: | ---: | --- |
+| `evolve-vllm --mock-demo` (`live_vllm_serving`) | `0.8012` | `0.8907` (`+11.2%`) | Concurrency `1,2,4,8`; held-out `0.8952`; C-Eval floor `1.00 >= 0.95`; `PairedABBAPermutation` `PASS` (`+11.05%`, `CI95=[+10.88%, +11.23%]`, `p=0.0156`) |
+| `compare-bon` (`vllm_ascend_triton_attention`) | `0.5000` | `0.7224` vs BoN `0.6637` | Equal budget (`8` evals × `3` paired trials): `100%` win rate (`3/3`), delta `+0.0587`, pre-eval clone savings `77/96` (`80.2%`), eval efficiency `2.17x` (`0.61s` vs `0.69s`) |
 | `evolve-islands` (`vllm_ascend_triton_attention`) | `0.5000` | `0.7224` (`+44.5%`) | Held-out `0.7533` (`3.05x` Vector-Cube roofline speedup); 192 KB UB cap + `max_abs_err <= 1.94e-16 <= 1e-4`; pre-filters `7/11` duplicate evals (`div_H=0.656`) |
 | `self-improve` (`MetaRSIEvolver`) | `0.4380` | `0.4980` (`2 promotions`) | Recursive lineage `meta_g00 -> meta_g01 -> meta_g02`; AST guard blocks mutable-global meta-policy |
 | `self-play` (`SelfPlayCoevolver`) | `0.6558` | `0.6907` (frozen anchor) | Admits `5/6` Oracle-verified tasks; emits dual `challenger_rlvr.jsonl` + `solver_rlvr.jsonl` |
@@ -92,6 +112,8 @@ Measured locally on Python 3.9.6 (`39 / 39` unit & E2E tests PASS). Live NPU tar
 
 | Command | Purpose |
 | --- | --- |
+| `infer-evolve evolve-vllm` | MVE-0 live OpenAI-compatible vLLM / vLLM-Ascend SSE serving evolution with C-Eval guard & AB/BA adjudication |
+| `infer-evolve compare-bon` | Equal-budget Evolution (AdaEvolve + HGM CMP + AST filter) vs Best-of-N comparator with JSON & bilingual HTML report |
 | `infer-evolve evolve-islands` | AdaEvolve velocity-EMA/UCB1 multi-island allocator + AST semantic clone pre-filter |
 | `infer-evolve self-improve` | Darwin/HGM recursive meta-self-improvement on InferEvolve's own policy |
 | `infer-evolve self-play` | Challenger ⇄ Solver co-evolution with Oracle & frozen held-out anchors |
