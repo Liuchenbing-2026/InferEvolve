@@ -209,7 +209,7 @@ def _stage2_npu_contract_and_micro_train(
     proj = torch.nn.Linear(hidden, hidden, bias=False, device=device, dtype=torch.float32)
     conf_head = torch.nn.Linear(hidden, 1, bias=True, device=device, dtype=torch.float32)
     selector_codebook = torch.nn.Parameter(torch.randn(8, hidden, device=device, dtype=torch.float32) * 0.02)
-    opt = torch.optim.AdamW([*proj.parameters(), *conf_head.parameters(), selector_codebook], lr=3e-2)
+    opt = torch.optim.AdamW([*proj.parameters(), *conf_head.parameters(), selector_codebook], lr=2e-3)
 
     fixed_in = torch.randn(4, 8, hidden, device=device, dtype=torch.float32)
     fixed_tgt = torch.softmax(torch.matmul(fixed_in, lm_head.t()), dim=-1)
@@ -220,7 +220,7 @@ def _stage2_npu_contract_and_micro_train(
         h_out = proj(fixed_in) + 0.05 * selector_codebook.mean(dim=0)
         pred_logits = torch.matmul(h_out, lm_head.t())
         log_p = torch.log_softmax(pred_logits, dim=-1)
-        kl = torch.nn.functional.kl_div(log_p, fixed_tgt, reduction="batchmean")
+        kl = torch.nn.functional.kl_div(log_p, fixed_tgt, reduction="batchmean") / float(fixed_in.shape[1])
         conf_reg = (torch.sigmoid(conf_head(h_out)) - 0.8).pow(2).mean()
         loss = kl + 0.1 * conf_reg
         loss.backward()
@@ -306,64 +306,86 @@ def _run_single_vllm_arm(
     enforce_eager: bool,
     speculative_config: Optional[Dict[str, Any]],
 ) -> Dict[str, Any]:
-    import torch
-    from vllm import LLM, SamplingParams
+    """Run one vLLM-Ascend arm in a fresh isolated subprocess so torch_npu never forks."""
+    import subprocess as _sp
 
-    kwargs: Dict[str, Any] = {
-        "model": target_model_dir,
-        "tensor_parallel_size": 1,
-        "max_model_len": max_model_len,
-        "gpu_memory_utilization": gpu_memory_utilization,
-        "enforce_eager": enforce_eager,
-        "trust_remote_code": True,
+    worker_code = """
+import gc, json, os, sys, time
+os.environ.setdefault("VLLM_WORKER_MULTIPROC_METHOD", "spawn")
+cfg = json.loads(sys.stdin.read())
+import torch
+from vllm import LLM, SamplingParams
+
+kwargs = {
+    "model": cfg["target_model_dir"],
+    "tensor_parallel_size": 1,
+    "max_model_len": cfg["max_model_len"],
+    "gpu_memory_utilization": cfg["gpu_memory_utilization"],
+    "enforce_eager": cfg["enforce_eager"],
+    "trust_remote_code": True,
+}
+if cfg.get("speculative_config"):
+    kwargs["speculative_config"] = cfg["speculative_config"]
+
+t_load0 = time.perf_counter()
+llm = LLM(**kwargs)
+load_s = round(time.perf_counter() - t_load0, 2)
+
+params = SamplingParams(temperature=0.0, max_tokens=cfg["max_tokens"], ignore_eos=False)
+_ = llm.generate([cfg["prompts"][0]], params, use_tqdm=False)
+
+t0 = time.perf_counter()
+outputs = llm.generate(list(cfg["prompts"]), params, use_tqdm=False)
+elapsed_s = max(1e-6, time.perf_counter() - t0)
+
+texts, token_ids_list = [], []
+total_gen_tokens = 0
+for out in outputs:
+    seq = out.outputs[0]
+    texts.append(seq.text)
+    tids = list(seq.token_ids)
+    token_ids_list.append(tids)
+    total_gen_tokens += len(tids)
+
+res = {
+    "load_s": load_s,
+    "elapsed_s": round(elapsed_s, 3),
+    "total_gen_tokens": total_gen_tokens,
+    "tok_per_s": round(total_gen_tokens / elapsed_s, 2),
+    "tpot_ms": round((elapsed_s * 1000.0) / max(1, total_gen_tokens), 3),
+    "token_ids": token_ids_list,
+    "sample_preview": texts[0][:140] if texts else "",
+}
+del llm
+gc.collect()
+if hasattr(torch, "npu") and torch.npu.is_available():
+    torch.npu.empty_cache()
+print("__VLLM_ARM_RESULT__ " + json.dumps(res, ensure_ascii=False), flush=True)
+"""
+    payload = {
+        "target_model_dir": target_model_dir,
+        "prompts": list(prompts),
+        "max_tokens": int(max_tokens),
+        "max_model_len": int(max_model_len),
+        "gpu_memory_utilization": float(gpu_memory_utilization),
+        "enforce_eager": bool(enforce_eager),
+        "speculative_config": speculative_config,
     }
-    if speculative_config:
-        kwargs["speculative_config"] = speculative_config
-
-    t_load0 = time.perf_counter()
-    llm = LLM(**kwargs)
-    load_s = round(time.perf_counter() - t_load0, 2)
-
-    params = SamplingParams(temperature=0.0, max_tokens=max_tokens, ignore_eos=False)
-    # 1 warmup pass
-    _ = llm.generate([prompts[0]], params, use_tqdm=False)
-
-    # Timed greedy natural-EOS pass
-    t0 = time.perf_counter()
-    outputs = llm.generate(list(prompts), params, use_tqdm=False)
-    elapsed_s = max(1e-6, time.perf_counter() - t0)
-
-    texts: List[str] = []
-    token_ids_list: List[List[int]] = []
-    total_gen_tokens = 0
-    for out in outputs:
-        seq = out.outputs[0]
-        texts.append(seq.text)
-        tids = list(seq.token_ids)
-        token_ids_list.append(tids)
-        total_gen_tokens += len(tids)
-
-    tok_per_s = round(total_gen_tokens / elapsed_s, 2)
-    tpot_ms = round((elapsed_s * 1000.0) / max(1, total_gen_tokens), 3)
-
-    # Clean teardown so next arm / subsequent job gets clean HBM
-    try:
-        del llm
-    except Exception:
-        pass
-    gc.collect()
-    if hasattr(torch, "npu") and torch.npu.is_available():
-        torch.npu.empty_cache()
-
-    return {
-        "load_s": load_s,
-        "elapsed_s": round(elapsed_s, 3),
-        "total_gen_tokens": total_gen_tokens,
-        "tok_per_s": tok_per_s,
-        "tpot_ms": tpot_ms,
-        "token_ids": token_ids_list,
-        "sample_preview": texts[0][:140] if texts else "",
-    }
+    env = dict(os.environ, VLLM_WORKER_MULTIPROC_METHOD="spawn")
+    proc = _sp.run(
+        [sys.executable, "-c", worker_code],
+        input=json.dumps(payload, ensure_ascii=False),
+        text=True,
+        capture_output=True,
+        env=env,
+        check=False,
+    )
+    marker = "__VLLM_ARM_RESULT__ "
+    for line in reversed(proc.stdout.splitlines()):
+        if line.startswith(marker):
+            return json.loads(line[len(marker):])
+    tail = (proc.stderr or proc.stdout or f"rc={proc.returncode}")[-1000:]
+    raise RuntimeError(f"vLLM arm subprocess failed (rc={proc.returncode}): {tail}")
 
 
 def _stage3_vllm_ascend_live_smoke(
@@ -545,7 +567,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         score = round(min(1.0, max(0.0, (spd - 0.8) / 2.2)), 6)
                 if stage3_ok:
                     result["ok"] = True
-                    result["score"] = score
+                    if args.run_vllm_smoke:
+                        result["score"] = score
                     result["execution_mode"] = "npu_live"
     except Exception as exc:
         result["ok"] = False
