@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "infer-evolve"
-version = "0.6.0"
+version = "0.7.0"
 description = "Evolutionary Search + Zero-Restart Hot-Swap + Weight-Level RLVR Engine for LLM Inference Frameworks (vLLM-Ascend, vLLM, SGLang)"
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -19,6 +19,9 @@ keywords = [
     "rlvr",
     "self-play",
     "triton",
+    "speculative-decoding",
+    "dspark",
+    "dflash2",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",

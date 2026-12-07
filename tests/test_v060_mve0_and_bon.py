@@ -142,7 +142,7 @@ class _CountingTargetWrapper(EvolutionTarget):
 
 class TestV060MVE0AndBoN(unittest.TestCase):
     def test_version_and_public_exports_v060(self) -> None:
-        self.assertEqual(__version__, "0.6.0")
+        self.assertGreaterEqual(tuple(int(x) for x in __version__.split(".")[:2]), (0, 6))
         names = {t["name"] for t in list_targets()}
         self.assertIn("live_vllm_serving", names)
         self.assertIsNotNone(OpenAICompatibleClient)

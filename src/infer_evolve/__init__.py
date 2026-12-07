@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 from infer_evolve.benchmark import (
     ABBAInterleavedAdjudicator,
@@ -48,6 +48,25 @@ from infer_evolve.rsi import (
     WeightReloadHook,
 )
 from infer_evolve.serving import LiveServingProbe, ProbeSummary
+from infer_evolve.specdecode import (
+    AdaptationGap,
+    ContractCheck,
+    ContractReport,
+    DrafterFitAssessment,
+    L1ParityReceipt,
+    ModelAdaptationManifest,
+    ModelFingerprintInspector,
+    SpecDecodeAutoAdaptTarget,
+    TrainInferContractVerifier,
+    audit_python_source_for_ascend,
+    generate_adaptation_scaffold,
+    inspect_builtin_profile,
+    inspect_model_config,
+    inspect_model_dir,
+    list_builtin_profiles,
+    render_specdecode_report,
+    run_l1_synthetic_roundtrip,
+)
 from infer_evolve.targets import (
     AccuracyCase,
     EvolutionTarget,
@@ -76,6 +95,7 @@ __all__ = [
     "AdaEvolveConfig",
     "AdaEvolveRunner",
     "AdaIslandManager",
+    "AdaptationGap",
     "AdjudicationReport",
     "BestOfNComparator",
     "BoNComparisonReport",
@@ -83,7 +103,10 @@ __all__ = [
     "ChallengerTask",
     "CheckpointRecord",
     "CommandTrainerHook",
+    "ContractCheck",
+    "ContractReport",
     "DeviceTelemetry",
+    "DrafterFitAssessment",
     "EvalResult",
     "EvolutionTarget",
     "FilterDecision",
@@ -95,6 +118,7 @@ __all__ = [
     "HybridModelRouter",
     "InferenceASTGuard",
     "IslandState",
+    "L1ParityReceipt",
     "LiveHotSwapRuntime",
     "LiveLLMCodeMutator",
     "LiveServingProbe",
@@ -105,6 +129,8 @@ __all__ = [
     "MetaPolicyCandidate",
     "MetaRSIEvolver",
     "MigrationEvent",
+    "ModelAdaptationManifest",
+    "ModelFingerprintInspector",
     "MultiFilePatchResult",
     "MutationOutcome",
     "OpenAICompatibleClient",
@@ -118,7 +144,9 @@ __all__ = [
     "SelfPlayConfig",
     "SelfPlayRoundSummary",
     "SemanticRejectionFilter",
+    "SpecDecodeAutoAdaptTarget",
     "StaleGraphError",
+    "TrainInferContractVerifier",
     "TrainerHook",
     "TrialComparison",
     "VLLMAscendTritonAttentionTarget",
@@ -126,8 +154,14 @@ __all__ = [
     "WeightClosedLoopCoordinator",
     "WeightReloadHook",
     "apply_multifile_patch",
+    "audit_python_source_for_ascend",
     "collect_hardware_telemetry",
+    "generate_adaptation_scaffold",
     "get_target",
+    "inspect_builtin_profile",
+    "inspect_model_config",
+    "inspect_model_dir",
+    "list_builtin_profiles",
     "list_targets",
     "parse_npu_smi_info",
     "parse_nvidia_smi_csv",
@@ -135,4 +169,6 @@ __all__ = [
     "render_bon_report",
     "render_evolution_dashboard",
     "render_rsi_report",
+    "render_specdecode_report",
+    "run_l1_synthetic_roundtrip",
 ]

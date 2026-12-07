@@ -6,12 +6,13 @@
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-%3E%3D3.9-green.svg)](pyproject.toml)
-[![Version](https://img.shields.io/badge/Version-0.6.0-blue.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/Version-0.7.0-blue.svg)](pyproject.toml)
 [![Zero Core Deps](https://img.shields.io/badge/Core%20Dependencies-stdlib%20only-brightgreen.svg)](pyproject.toml)
 
 **InferEvolve** 基于纯 Python >= 3.9 标准库，将**真正意义上的递归自进化（RSI）闭环**、**生产级在线 LLM + vLLM-Ascend MVE-0 验证框架**、**等预算演化 vs Best-of-N 对照评测**与**自适应多岛屿演化调度**融为一体：
 
-1. **生产级 MVE-0 在线 LLM + vLLM-Ascend 演化框架（`infer-evolve evolve-vllm`）**：`LiveLLMCodeMutator` 对接任意 OpenAI 兼容 `/v1/chat/completions` 接口，结合 `HybridModelRouter` 按停滞步数/代数在弱/强模型间动态升级，支持 `SEARCH/REPLACE` 与围栏 Python/JSON 解析、`ast.parse`/`json.loads` 语法预检与自动修复重试、Token/时延遥测及无 Key 离线平滑降级；配套 `LiveVLLMServingTarget` 复用 `LiveServingProbe` 采集多并发（`1,2,4,8`，支持 `1k/1k` 基准）真实 SSE TTFT/TPOT/P50/P95/吞吐，强制执行 C-Eval 风格精度底线（`exact`/`contains`/`regex`，拦截“快但答错”与 `ignore_eos=True` 作弊）、测量前后 `HardwareSafetyGate` 及 `PairedABBAPermutation` 基线-候选配对裁决。
+1. **投机推理训推一体自动进化适配（`infer-evolve inspect-specdecode` / `adapt-specdecode`）**：面向新大模型 × **DSpark / DFlash2 / DFlash / DSpine / XPress / EAGLE-3 / MTP** 的三层 RSI 闭环，横跨训练端（`verl-SpeCo` / `Speculators`）与推理端（`vLLM` / `vLLM-Ascend`）：① **Layer-1 `ModelFingerprintInspector`** 零权重加载扫描 `config.json` + safetensors 索引/文件头，自动识别 `NO_FINAL_NORM` + 诱饵 norm 键、嵌套 `text_config`、非默认 `head_dim`、1M 上下文 RoPE 预分配 OOM、混合 KV 隔离（`QSA/GDN/PLE/MLA/DSA`）与昇腾非标准量化索引；② **Layer-2 `TrainInferContractVerifier`** 执行 14 条 L0 训推契约校验（含 `DFlash2` 裸 codebook 键、冷启动可服务化 `model_type`、混合 KV 隔离、FIA/QSA host `query_start_loc` 同步、`triton-ascend` FP64/`log1p`/192 KB UB 红线、双基线 `vllm_version_is`）与 **纯 stdlib 两层 L1 合成权重前向→单步训练→导出→`AutoWeightsLoader` 重载闭环**（含反事实防假绿证明）；③ **Layer-3 `SpecDecodeAutoAdaptTarget`** 通过 `AdaEvolve` + `PairedABBAPermutation` AB/BA 裁决协同进化抽层策略、草稿家族、损失权重、Bubble-Time 漂移防护与 AdaptiveVerification/ACLGraph 参数，自动生成 `verl-SpeCo` + `vLLM-Ascend` 脚本与离线双语 HTML 报告。
+2. **生产级 MVE-0 在线 LLM + vLLM-Ascend 演化框架（`infer-evolve evolve-vllm`）**：`LiveLLMCodeMutator` 对接任意 OpenAI 兼容 `/v1/chat/completions` 接口，结合 `HybridModelRouter` 按停滞步数/代数在弱/强模型间动态升级，支持 `SEARCH/REPLACE` 与围栏 Python/JSON 解析、`ast.parse`/`json.loads` 语法预检与自动修复重试、Token/时延遥测及无 Key 离线平滑降级；配套 `LiveVLLMServingTarget` 复用 `LiveServingProbe` 采集多并发（`1,2,4,8`，支持 `1k/1k` 基准）真实 SSE TTFT/TPOT/P50/P95/吞吐，强制执行 C-Eval 风格精度底线（`exact`/`contains`/`regex`，拦截“快但答错”与 `ignore_eos=True` 作弊）、测量前后 `HardwareSafetyGate` 及 `PairedABBAPermutation` 基线-候选配对裁决。
 2. **等预算演化 vs Best-of-N 对照评测（`infer-evolve compare-bon`）**：`BestOfNComparator` 在严格相同的评测调用预算下进行配对随机种子对照实验（AdaEvolve 多岛屿 + HGM CMP + AST 语义排重 vs 独立随机采样 Best-of-N），输出配对胜率、最优分增益、评测前克隆拦截率、耗时与单次评测增益比，并导出 JSON 与独立中英双语 HTML 报告卡。
 3. **AdaEvolve 自适应多岛屿引擎 + 语义排重门禁（`infer-evolve evolve-islands`）**：`AdaIslandManager` 基于各岛屿适应度轨迹、改进速率 EMA（`velocity_ema`）与 UCB1/Softmax 动态重分配评测预算并保留最低探索配额，支持带重复抑制的 `ring` / `best_to_worst` 精英迁移与岛屿多样性熵监控（`snapshot()`）；配套 ShinkaEvolve 风格 `SemanticRejectionFilter`（AST Alpha 重命名 + 文档字符串/注释剥离 + AST 结构 n-gram Jaccard + TF-IDF 三元组余弦）在昂贵沙箱评测**之前**拦截语法克隆与近重复候选。
 4. **Darwin / HGM 真递归元自改进（`infer-evolve self-improve`）**：`MetaRSIEvolver` 对 **InferEvolve 自身的搜索与选择元策略代码**实施演化、AST 红线审计与多靶场实测（含独立留出靶场），严格执行单调晋级（`meta_g00 -> meta_g01 -> meta_g02`）并持久化完整谱系账本（`meta_lineage.jsonl`）。
@@ -40,6 +41,13 @@ flowchart LR
 ```bash
 git clone <YOUR_REPO_URL> infer-evolve
 cd infer-evolve
+
+# 0) 投机推理训推一体自动进化适配（Layer-1/2 模型指纹与契约体检 + Layer-3 RSI 闭环 + 双语报告）
+PYTHONPATH=src python3 -m infer_evolve.cli inspect-specdecode \
+  --profile qwen4_35b_a3b --drafter dflash2
+PYTHONPATH=src python3 -m infer_evolve.cli adapt-specdecode \
+  --profile qwen4_35b_a3b --drafter auto --concurrency 1,2,4,8 --budget 8 --islands 3 \
+  --output-dir outputs/specdecode_qwen4
 
 # 1) MVE-0 在线 vLLM / vLLM-Ascend 服务配置演化（本地 --mock-demo 一键体验或直连线上端口）
 PYTHONPATH=src python3 -m infer_evolve.cli evolve-vllm \
@@ -80,12 +88,13 @@ PYTHONPATH=src python3 -m infer_evolve.cli evolve-repo \
 
 ---
 
-## v0.6.0 实跑验证总表（本机 Python 3.9.6 & Python 3.12，`45 / 45` 测试全绿）
+## v0.7.0 实跑验证总表（本机 Python 3.9.6 & Python 3.12，`51 / 51` 测试全绿）
 
-实机昇腾 NPU MVE-0 验收待授权昇腾服务器执行；真机算子与服务靶场在昇腾宿主机自动检测 `torch_npu` / `npu-smi`，无卡主机诚实标注 CPU / 本地 SSE 模拟运行结果。
+实机昇腾 NPU 验证待授权昇腾服务器执行；真机算子、投机推理与服务靶场在昇腾宿主机自动检测 `torch_npu` / `npu-smi`，无卡主机诚实标注 CPU / 物理建模 / 本地 SSE 模拟运行结果。
 
 | RSI 闭环 / 内置靶场 | 初始基线 | 演化后结果 | 实测验证信号 |
 | --- | ---: | ---: | --- |
+| `adapt-specdecode`（`specdecode_auto_adapt`） | `0.3205` | `0.8744`（`+172.8%`） | 训练集（`Qwen4-35B-A3B`/`DS-V4.1`/`Qwen3-8B`）平均 `3.81x`、`AL=5.62`；未见模型留出（`GLM-5-DSA`/`Gemma4-27B`）`0.7399`（`3.20x`）；`5/5` L0+L1 双向契约全过（`max_logit_err=0.0`，反事实 norm 误差 `18.86`）；`PairedABBAPermutation` `PASS`；BoN 对照 `2W/1T/0L`（评测效率 `1.56x`，克隆拦截 `73.6%`） |
 | `evolve-vllm --mock-demo`（`live_vllm_serving`） | `0.8012` | `0.8907`（`+11.2%`） | 并发 `1,2,4,8`；留出 `0.8952`；C-Eval 精度 `1.00 >= 0.95`；`PairedABBAPermutation` `PASS`（`+11.05%`, `CI95=[+10.88%, +11.23%]`, `p=0.0156`） |
 | `compare-bon`（`vllm_ascend_triton_attention`） | `0.5000` | `0.7224` vs BoN `0.6637` | 等预算（`8` 次评测 × `3` 组配对）：`100%` 胜率（`3/3`）、分差 `+0.0587`、评测前克隆拦截 `77/96`（`80.2%`）、评测效率 `2.17x`（`0.61s` vs `0.69s`） |
 | `evolve-islands`（`vllm_ascend_triton_attention`） | `0.5000` | `0.7224`（`+44.5%`） | 留出集 `0.7533`（Vector-Cube Roofline 约 `3.05x` 加速）；192 KB UB 硬门禁 + `max_abs_err <= 1.94e-16 <= 1e-4`；预过滤拦截 `7/11` 重复评测（`div_H=0.656`） |

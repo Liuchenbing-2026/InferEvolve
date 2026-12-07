@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from infer_evolve.specdecode.target import SpecDecodeAutoAdaptTarget
 from infer_evolve.targets.base import EvolutionTarget, get_target, list_targets, register_target
 from infer_evolve.targets.git_repo import GitRepoEvolutionTarget
 from infer_evolve.targets.live_vllm_serving import (
@@ -30,6 +31,7 @@ __all__ = [
     "LiveVLLMServingTarget",
     "LocalMockVLLMServer",
     "SelfPlaySWETarget",
+    "SpecDecodeAutoAdaptTarget",
     "VLLMAscendACLGraphTarget",
     "VLLMAscendKVTieringTarget",
     "VLLMAscendRMSNormTarget",

@@ -1,0 +1,9 @@
+{
+  "target": "specdecode_auto_adapt",
+  "output_dir": "outputs/specdecode_auto_adapt",
+  "generations": 3,
+  "children_per_gen": 4,
+  "num_islands": 3,
+  "guard_profile": "vllm_ascend",
+  "seed": 42
+}

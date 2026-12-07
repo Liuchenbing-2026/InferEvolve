@@ -31,6 +31,16 @@ from infer_evolve.rsi import (
 )
 from infer_evolve.sandbox.worker_server import serve_forever
 from infer_evolve.serving.live_probe import LiveServingProbe
+from infer_evolve.specdecode import (
+    SUPPORTED_DRAFTER_FAMILIES,
+    SpecDecodeAutoAdaptTarget,
+    TrainInferContractVerifier,
+    generate_adaptation_scaffold,
+    inspect_builtin_profile,
+    inspect_model_dir,
+    list_builtin_profiles,
+    render_specdecode_report,
+)
 from infer_evolve.targets import (
     GitRepoEvolutionTarget,
     LiveVLLMServingTarget,
@@ -407,6 +417,168 @@ def _cmd_compare_bon(args: argparse.Namespace) -> int:
             mock_srv.stop()
 
 
+def _resolve_specdecode_manifest(model_dir: str, profile: str) -> Any:
+    if model_dir:
+        return inspect_model_dir(model_dir)
+    return inspect_builtin_profile(profile)
+
+
+def _cmd_inspect_specdecode(args: argparse.Namespace) -> int:
+    manifest = _resolve_specdecode_manifest(args.model_dir, args.profile)
+    drafter = manifest.recommended_drafter if args.drafter == "auto" else args.drafter
+    verifier = TrainInferContractVerifier()
+
+    fit = manifest.get_drafter_fit(drafter)
+    probe_plan = {
+        "drafter_family": drafter,
+        "aux_hidden_state_layer_ids": list(fit.recommended_aux_layers),
+        "block_size": fit.recommended_block_size,
+        "num_speculative_tokens": fit.recommended_num_spec_tokens,
+        "mask_token_id": manifest.recommended_mask_token_id,
+        "verifier_norm_mode": "rmsnorm" if manifest.uses_final_norm else "identity",
+        "draft_head_dim": manifest.head_dim,
+        "rope_init_max_pos": min(manifest.max_position_embeddings, 32768),
+        "export_bare_selector_codebook": drafter == "dflash2",
+        "export_servable_model_type": "deepseek_v3" if drafter == "mtp" else "qwen3",
+        "draft_attn_impl": "sdpa",
+        "kv_pool_isolation": "private_unshared" if manifest.requires_kv_bank_isolation else "shared",
+        "aclgraph_mode": "full" if drafter != "xpress" else "eager",
+        "enable_adaptive_verification": drafter != "xpress",
+        "host_query_start_loc_sync": any(a in manifest.attention_families for a in ("qsa", "mla", "dsa")),
+        "triton_block_size": 4096,
+        "ignore_eos": False,
+    }
+    report = verifier.verify_plan(manifest, probe_plan, run_l1_synthetic=True)
+
+    repo_checks: List[Dict[str, Any]] = []
+    if args.audit_repo and args.audit_file:
+        repo_checks = [c.to_dict() for c in verifier.audit_repo_files(args.audit_repo, args.audit_file)]
+
+    payload = {
+        "manifest": manifest.to_dict(),
+        "probe_plan": probe_plan,
+        "contract_report": report.to_dict(),
+        "repo_static_audit": repo_checks,
+    }
+    if args.output:
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0 if report.passed and all(c["passed"] for c in repo_checks) else 1
+
+
+def _cmd_adapt_specdecode(args: argparse.Namespace) -> int:
+    manifest = _resolve_specdecode_manifest(args.model_dir, args.profile)
+    concurrencies = _parse_concurrency_list(args.concurrency)
+    target = SpecDecodeAutoAdaptTarget(
+        primary_manifest=manifest,
+        requested_drafter=args.drafter,
+        concurrency_levels=concurrencies,
+        live_eval_cmd=args.live_eval_cmd,
+        timeout_s=args.timeout,
+    )
+
+    mutator = LiveLLMCodeMutator(
+        base_url=args.llm_base,
+        model=args.llm_model,
+        strong_base_url=args.llm_strong_base,
+        strong_model=args.llm_strong_model,
+        api_key_env=args.llm_api_key_env,
+        offline_fallback=True,
+        allow_empty_api_key=bool(args.llm_base and args.llm_model and not args.require_api_key),
+    )
+
+    budget = max(1, int(args.budget))
+    children = min(4, budget)
+    generations = max(1, (budget + children - 1) // children)
+    cfg = AdaEvolveConfig(
+        target="specdecode_auto_adapt",
+        output_dir=args.output_dir,
+        num_islands=min(int(args.islands), max(1, budget)),
+        generations=generations,
+        children_per_gen=children,
+        migration_interval=max(1, generations // 2),
+        semantic_threshold=args.sim_threshold,
+        guard_profile="vllm_ascend",
+        seed=args.seed,
+    )
+    runner = AdaEvolveRunner(cfg, target=target, llm=mutator)
+    summary: Dict[str, Any] = runner.run(verbose=True)
+    summary["mode"] = "specdecode_auto_adapt"
+    summary["requested_drafter"] = args.drafter
+    summary["primary_manifest"] = manifest.to_dict()
+    summary["mutator_telemetry"] = mutator.telemetry()
+
+    best_cand = runner.islands.best()
+    best_code = best_cand.code if best_cand is not None else target.seed_code()
+    best_eval = target.evaluate(best_code, runner.sandbox)
+    summary["best_metrics"] = best_eval.metrics
+
+    if args.abba_pairs >= 2 and best_cand is not None and best_cand.candidate_id != "g00_seed":
+        adj = target.adjudicate_against_baseline(
+            best_code,
+            num_pairs=args.abba_pairs,
+            warmup_runs=1,
+            seed=args.seed,
+        )
+        summary["adjudication"] = asdict(adj)
+
+    model_plans = best_eval.metrics.get("model_plans") or {}
+    primary_plans = model_plans.get(manifest.model_id) or {}
+    c_key = f"c{concurrencies[0]}"
+    primary_best_plan = primary_plans.get(c_key) or next(iter(primary_plans.values()), {})
+    primary_contract = (
+        TrainInferContractVerifier().verify_plan(manifest, primary_best_plan, run_l1_synthetic=True)
+        if primary_best_plan
+        else None
+    )
+
+    scaffold_paths = generate_adaptation_scaffold(
+        args.output_dir,
+        manifest,
+        primary_best_plan,
+        contract_report=primary_contract,
+        all_model_plans=model_plans,
+    )
+    summary["scaffold"] = scaffold_paths
+
+    train_recipe_txt = Path(scaffold_paths["verl_speco_train_recipe"]).read_text(encoding="utf-8")
+    serve_recipe_txt = Path(scaffold_paths["vllm_ascend_serve_and_bench"]).read_text(encoding="utf-8")
+    html_path = render_specdecode_report(
+        summary,
+        Path(args.output_dir) / "specdecode_adaptation_report.html",
+        train_recipe_text=train_recipe_txt,
+        serve_recipe_text=serve_recipe_txt,
+    )
+    summary["html_report_path"] = html_path
+
+    out_summary = Path(args.output_dir) / "run_summary.json"
+    out_summary.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print("\n=== InferEvolve v0.7 SpecDecode Auto-Adaptation Summary ===")
+    print(
+        json.dumps(
+            {
+                "model_id": manifest.model_id,
+                "requested_drafter": args.drafter,
+                "seed_score": summary.get("seed_score"),
+                "best_score": summary.get("best_score"),
+                "best_heldout": summary.get("best_heldout"),
+                "mean_acceptance_length": best_eval.metrics.get("mean_acceptance_length"),
+                "mean_speedup_vs_ar": best_eval.metrics.get("mean_speedup_vs_ar"),
+                "heldout_speedup_vs_ar": best_eval.metrics.get("heldout_speedup_vs_ar"),
+                "contracts_passed": f"{best_eval.metrics.get('contracts_passed')}/{best_eval.metrics.get('contracts_total')}",
+                "adjudication_verdict": (summary.get("adjudication") or {}).get("verdict"),
+                "scaffold_dir": scaffold_paths["scaffold_dir"],
+                "html_report_path": html_path,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="infer-evolve",
@@ -610,6 +782,62 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_bon.add_argument("--seed", type=int, default=42)
     p_bon.add_argument("--output-dir", default="outputs/infer_evolve_bon")
     p_bon.set_defaults(func=_cmd_compare_bon)
+
+    p_insp = sub.add_parser(
+        "inspect-specdecode",
+        help="Layer-1/2 model fingerprint & Train<->Infer speculative decoding contract audit",
+    )
+    p_insp.add_argument(
+        "--profile",
+        default="qwen4_35b_a3b",
+        choices=list_builtin_profiles(),
+        help="Built-in target architecture profile (ignored when --model-dir is given)",
+    )
+    p_insp.add_argument("--model-dir", default="", help="Path to local Hugging Face model directory (config.json + safetensors)")
+    p_insp.add_argument(
+        "--drafter",
+        default="auto",
+        choices=["auto", *SUPPORTED_DRAFTER_FAMILIES],
+        help="Speculative drafter family to validate (default: auto)",
+    )
+    p_insp.add_argument("--audit-repo", default="", help="Optional local verl-SpeCo or vllm-ascend repo path for static audit")
+    p_insp.add_argument("--audit-file", action="append", default=[], help="Relative Python file inside --audit-repo (repeatable)")
+    p_insp.add_argument("--output", default="", help="Optional path to save JSON manifest + contract report")
+    p_insp.set_defaults(func=_cmd_inspect_specdecode)
+
+    p_adapt = sub.add_parser(
+        "adapt-specdecode",
+        help="End-to-end Layer-1/2/3 SpecDecode Train<->Infer RSI auto-adaptation + scaffold + bilingual HTML",
+    )
+    p_adapt.add_argument(
+        "--profile",
+        default="qwen4_35b_a3b",
+        choices=list_builtin_profiles(),
+        help="Built-in target architecture profile (ignored when --model-dir is given)",
+    )
+    p_adapt.add_argument("--model-dir", default="", help="Path to local Hugging Face model directory")
+    p_adapt.add_argument(
+        "--drafter",
+        default="auto",
+        choices=["auto", *SUPPORTED_DRAFTER_FAMILIES],
+        help="Force a drafter family or let RSI evolve selection (default: auto)",
+    )
+    p_adapt.add_argument("--concurrency", default="1,2,4,8", help="Comma-separated concurrency levels (default: 1,2,4,8)")
+    p_adapt.add_argument("--budget", type=int, default=8, help="Total candidate proposal budget")
+    p_adapt.add_argument("--islands", type=int, default=3, help="Number of AdaEvolve islands")
+    p_adapt.add_argument("--sim-threshold", type=float, default=0.90)
+    p_adapt.add_argument("--abba-pairs", type=int, default=6, help="AB/BA baseline vs best pairs (0 to skip)")
+    p_adapt.add_argument("--llm-base", default="", help="Optional live mutator LLM OpenAI base URL")
+    p_adapt.add_argument("--llm-model", default="", help="Optional live mutator LLM model name")
+    p_adapt.add_argument("--llm-strong-base", default="")
+    p_adapt.add_argument("--llm-strong-model", default="")
+    p_adapt.add_argument("--llm-api-key-env", default="INFER_EVOLVE_API_KEY")
+    p_adapt.add_argument("--require-api-key", action="store_true")
+    p_adapt.add_argument("--live-eval-cmd", default="", help="Optional live NPU eval hook command reading plans JSON on stdin")
+    p_adapt.add_argument("--timeout", type=float, default=30.0)
+    p_adapt.add_argument("--seed", type=int, default=42)
+    p_adapt.add_argument("--output-dir", default="outputs/specdecode_auto_adapt")
+    p_adapt.set_defaults(func=_cmd_adapt_specdecode)
 
     args = parser.parse_args(argv)
     return int(args.func(args))
