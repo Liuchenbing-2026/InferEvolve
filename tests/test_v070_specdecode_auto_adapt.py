@@ -349,6 +349,45 @@ class TestV070SpecDecodeAutoAdapt(unittest.TestCase):
             bon_report = comp.run(verbose=False)
             self.assertGreater(bon_report.mean_evo_best_score, bon_report.seed_score + 0.15)
 
+    def test_phase2_live_npu_bridge_dryrun_and_target_hook(self) -> None:
+        import subprocess
+        import sys
+
+        bridge = Path(__file__).resolve().parent.parent / "scripts" / "specdecode_npu_bridge.py"
+        self.assertTrue(bridge.is_file())
+        with tempfile.TemporaryDirectory() as tmp:
+            out_json = Path(tmp) / "bridge_receipt.json"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(bridge),
+                    "--mode",
+                    "dryrun",
+                    "--builtin-profile",
+                    "qwen4_35b_a3b",
+                    "--drafter-family",
+                    "dspark",
+                    "--output-json",
+                    str(out_json),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr or proc.stdout)
+            receipt = json.loads(out_json.read_text(encoding="utf-8"))
+            self.assertTrue(receipt["ok"])
+            self.assertEqual(receipt["execution_mode"], "dryrun_bridge")
+            self.assertTrue(receipt["stage1_fingerprint_contract"]["passed"])
+            self.assertTrue(receipt["stage1_fingerprint_contract"]["anti_fake_green_verified"])
+
+            # Wire bridge directly into SpecDecodeAutoAdaptTarget._run_live_eval_hook
+            live_cmd = f"{sys.executable} {bridge} --mode dryrun --builtin-profile qwen3_8b --drafter-family dflash2"
+            target = SpecDecodeAutoAdaptTarget(live_eval_cmd=live_cmd)
+            res = target.evaluate(target.seed_code(), SubprocessSandbox())
+            self.assertTrue(res.passed, msg=res.error)
+            self.assertEqual(res.metrics["execution_mode"], "npu_live")
+
 
 if __name__ == "__main__":
     unittest.main()
